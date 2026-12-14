@@ -10,7 +10,7 @@ CGM Social Publisher is a WordPress plugin for preparing and verifying editorial
 - PHP 8.1 or later
 - An Ocoya API key for the intended brands and connected channels
 - Action Scheduler 4.2.0 (bundled under `vendor/woocommerce/action-scheduler`; an existing compatible installation can stay active)
-- Optional: [CGM Nexus](../cgm-nexus/) for curated article subjects (tags and hashtags)
+- Optional: CGM Nexus for curated article subjects (tags and hashtags)
 
 ## Installation
 
