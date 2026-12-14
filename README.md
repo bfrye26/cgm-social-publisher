@@ -1,0 +1,41 @@
+# CGM Social Publisher
+
+CGM Social Publisher is a WordPress plugin for preparing and verifying editorial social distribution through the [Ocoya](https://www.ocoya.com/) API.
+
+> **Beta status:** `1.0.0-beta.4` is a staging beta. It has not been certified against a live Ocoya account or a production cron, cache, and hosting setup. Review the release gates and operational warnings in [readme.txt](readme.txt) before production use.
+
+## Requirements
+
+- WordPress 6.9 or later
+- PHP 8.1 or later
+- An Ocoya API key for the intended brands and connected channels
+- Action Scheduler 4.2.0 (bundled under `vendor/woocommerce/action-scheduler`; an existing compatible installation can stay active)
+
+## Installation
+
+Download the installable ZIP from the [Releases page](https://github.com/bfrye26/cgm-social-publisher/releases), then upload it under **Plugins > Add New > Upload Plugin** and activate it. The release ZIP is self-contained and includes Action Scheduler.
+
+After activation:
+
+1. Open **Social Publisher > Social Accounts**.
+2. Enter an Ocoya API key and save. Distribution starts disabled.
+3. Map the article hostname to a test brand and isolated accounts.
+4. Select post types and enable publishing in **Social Publisher > Settings**.
+
+See [readme.txt](readme.txt) for staging installation steps, operating modes, recall behaviour, integrations, and release gates. See [API.md](API.md) for the Ocoya REST integration details.
+
+## Development
+
+The plugin loads its PHP classes from `includes/` and enqueues the prebuilt assets in `assets/`. There is no asset build step in this repository.
+
+Composer installs the bundled scheduling dependency:
+
+```sh
+composer install
+```
+
+`vendor/` is committed because the plugin ZIP must be self-contained.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE). Action Scheduler is distributed under GPLv3; its license is included at `vendor/woocommerce/action-scheduler/license.txt`.

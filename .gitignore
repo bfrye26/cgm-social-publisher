@@ -1,0 +1,14 @@
+# Release artifacts
+*.zip
+dist/
+release/
+
+# Local tooling
+.phpunit.result.cache
+.phpcs.xml.cache
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

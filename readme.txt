@@ -1,0 +1,38 @@
+=== CGM Social Publisher ===
+Requires at least: 6.9
+Requires PHP: 8.1
+Stable tag: 1.0.0-beta.4
+License: GPL-3.0-or-later
+
+== Emergency social recall ==
+
+The default 24-hour automatic policy can delete tracked social posts on unpublishing or password protection. For staging, choose confirm or disabled before enabling publishing. Review each destination in Overview. Manual recall applies to all tracked occurrences. Failed or ambiguous removals need direct inspection. Replacement drafts must be approved.
+
+== Staging installation ==
+
+1. Use a disposable WordPress staging site with an externally accessible HTTPS URL. Action Scheduler 4.2.0 is included under vendor/woocommerce/action-scheduler. An existing compatible installation can stay active.
+2. Upload and activate CGM Social Publisher. As an administrator, open Social Publisher > Social Accounts, paste your Ocoya API key and select Save and test over HTTPS. Distribution starts disabled.
+3. Action Scheduler checks the key and discovers accounts. Failed verification preserves the previous key. OpenSSL AES-256-GCM protects stored keys using WordPress salts. Re-enter the key after salt rotation. An optional non-empty CGM_SP_OCOYA_KEY constant in wp-config.php takes precedence. Removing it restores any previous plugin-managed key. Check or cancel pending remote schedules before switching accounts or removing access.
+4. Map the full article hostname to a test brand and an isolated account. Avoid wildcard routes for editorial networks. Choose post types and enable publishing in Settings. Keep Verified publication selected and early image sharing off. Social drafts may still send unpublished text and the URL to Ocoya. Do not use confidential material without approval.
+5. Schedule a disposable article. Confirm the draft in Ocoya. Change the title, image, slug and date. Verify the existing remote ID is retained. In Gutenberg click Social in the top toolbar or Social publishing in the More menu. Choose accounts, edit the shared caption, select an image and check the example post. Use Customize for one network. Save changes applies only to social settings. Advanced options contain approval, embargo, AI and delivery actions. Save article changes separately. Use Upcoming Releases to enrol selected existing future posts.
+6. Confirm anonymous access to the published article returns HTTP 200 without redirection and the cgm-sp-article meta marker in wp_head. A challenge page, stale cache, redirect or missing marker blocks verified release. Test with a non-public test social account before enabling a production route.
+
+== Modes and operations ==
+
+Verified and manual release check public WordPress state, URL identity and timing. Manual also needs approval. Direct and delayed modes can publish independently if WordPress fails. Neither guarantees an embargo. Deferred media or insufficient lead time can hold distribution for local verification. Setting an embargo cannot recall an already published post.
+
+The default remote edit policy preserves external changes. Investigate conflicts and unknown outcomes before retrying. A lost draft creation response without an ID requires manual reconciliation. Cancelling a schedule leaves the draft in Ocoya to avoid deleting published network copies. Check Ocoya directly for urgent failures. Never deactivate during a pending remote schedule without first confirming cancellation. Deactivation preserves local data.
+
+Use a reliable cron runner at least every minute. With system cron, run wp cron event run --due-now regularly. Commands include wp cgm-social diagnostics, wp cgm-social reconcile and wp cgm-social run. The latter uses Action Scheduler's CLI runner. The plugin uses the cgm-sp action group. Check queue health in Diagnostics.
+
+== Optional integrations ==
+
+Map ACF, Meta Box or native meta keys in Settings. Use cgm_sp_publication_url to supply the primary public permalink, cgm_sp_metadata for metadata, cgm_sp_canonical_url for canonical selection and cgm_sp_provider for a replacement provider. Template example: {headline} [if review_score]({review_score})[/if] {article_url}. Alerts fire on cgm_sp_alert with article ID, severity and message.
+
+AI suggestions are manual. External services require CGM_SP_AI_KEY, model, pricing and a monthly budget. For a trusted local model define CGM_SP_AI_ENDPOINT as the full OpenAI-compatible chat completions URL in wp-config.php. Use a separate local credential where required. Keep unpublished AI input disabled unless approved. Review every suggestion, including links and scores.
+
+== Release gates ==
+
+This staging beta has no live service certification. The raw Ocoya OpenAPI file could not be fetched. The adapter uses the rendered REST reference documented in API.md. Verify the raw contract, production cron execution, live credentials, provider timings, each connected platform, UI accessibility, site-specific metadata, production cache behaviour and load before release. No external posts were published in development.
+
+
