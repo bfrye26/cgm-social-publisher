@@ -1,6 +1,14 @@
 <?php
+/**
+ * Caption planning: metadata, routing, rules, templates and per-platform
+ * validation. Template variables include CGM Nexus subjects when available.
+ *
+ * @package CGM\SocialPublisher
+ */
 
 namespace CGM\SocialPublisher;
+
+defined('ABSPATH') || exit;
 
 final class Engine {
 
@@ -99,7 +107,9 @@ final class Engine {
         }
 
         $terms = self::taxonomies($post);
-        $context = self::context($post, $meta, $terms, $route, $publicationUrl, $canonicalUrl, $host, $publication);
+        $subjectConfig = $settings['subjects'] ?? [];
+        $subjects = Nexus::forPost($id, $subjectConfig);
+        $context = self::context($post, $meta, $terms, $subjects, $route, $publicationUrl, $canonicalUrl, $host, $publication, $subjectConfig);
         $descriptions = [
             'social' => self::plain($meta['social_description'] ?? ''),
             'seo' => $context['meta_description'],
@@ -127,6 +137,20 @@ final class Engine {
         $conditionFields = array_replace(array_fill_keys($fieldKeys, ''), $meta);
         $assignedTaxonomies = array_filter($terms, static fn (array $taxonomy): bool => !empty($taxonomy['lookup']));
         $accountIds = [];
+        $primarySubject = $subjects['primary'] ?: ($subjects['tags'][0] ?? null);
+        $subjectRuleValues = [
+            'subject' => array_values(array_filter([
+                self::plain($primarySubject['name'] ?? ''),
+                (string) ($primarySubject['slug'] ?? ''),
+                (string) ($primarySubject['id'] ?? ''),
+            ])),
+            'subjects' => array_merge(
+                $subjects['names'],
+                array_column($subjects['tags'], 'slug'),
+                array_map('strval', array_column($subjects['tags'], 'id'))
+            ),
+            'subject_type' => $subjects['types'],
+        ];
 
         foreach ($route['accounts'] ?? [] as $account) {
             $accountId = (string) ($account['id'] ?? '');
@@ -149,6 +173,9 @@ final class Engine {
                 'brand' => [$context['brand'], $context['brand_id']],
                 'category' => $terms['category']['lookup'] ?? [],
                 'tag' => $terms['post_tag']['lookup'] ?? [],
+                'subject' => $subjectRuleValues['subject'],
+                'subjects' => $subjectRuleValues['subjects'],
+                'subject_type' => $subjectRuleValues['subject_type'],
                 'channel' => [$channel, $accountId, $platform],
                 'taxonomy' => array_merge(array_keys($assignedTaxonomies), ...array_column($assignedTaxonomies, 'lookup')),
                 'sponsored' => self::truthy($context['sponsored']),
@@ -417,7 +444,7 @@ final class Engine {
         return $result;
     }
 
-    private static function context(object $post, array $meta, array $terms, array $route, string $url, string $canonicalUrl, string $host, int $publication): array {
+    private static function context(object $post, array $meta, array $terms, array $subjects, array $route, string $url, string $canonicalUrl, string $host, int $publication, array $subjectConfig = []): array {
         $variables = array_fill_keys(array_keys(self::META_KEYS), '');
         foreach ($meta as $key => $value) {
             $variables[$key] = self::plain($value);
@@ -425,6 +452,15 @@ final class Engine {
         }
         $categories = $terms['category']['names'] ?? [];
         $tags = $terms['post_tag']['names'] ?? [];
+        $subjectsEnabled = !empty($subjectConfig['enabled']);
+        $subjectNames = $subjectsEnabled ? ($subjects['names'] ?? []) : [];
+        $subjectHashtags = $subjectsEnabled ? ($subjects['hashtags'] ?? []) : [];
+        $primary = $subjectsEnabled ? ($subjects['primary'] ?: ($subjects['tags'][0] ?? null)) : null;
+        // Subjects replace raw post tags in {hashtags} only when configured and present.
+        $useSubjects = $subjectsEnabled && $subjectNames;
+        $source = $subjectConfig['source'] ?? 'nexus';
+        $mergeSubjectHashtags = $useSubjects && !empty($subjectConfig['hashtags']) && $source !== 'tags';
+        $replaceTags = $useSubjects && !empty($subjectConfig['hashtags']) && $source === 'nexus';
         $headline = self::first($variables['headline'], self::plain($post->post_title));
         $excerpt = self::plain($post->post_excerpt);
         $author = self::first(self::plain($meta['author'] ?? ''), self::plain(get_the_author_meta('display_name', (int) $post->post_author)));
@@ -459,7 +495,11 @@ final class Engine {
             'categories' => self::plain($categories),
             'tag' => self::plain($tags[0] ?? ''),
             'tags' => self::plain($tags),
-            'hashtags' => self::hashtags([$tags, $meta['hashtags'] ?? '', $route['hashtags'] ?? []]),
+            'subject' => self::plain($primary['name'] ?? ''),
+            'subjects' => self::plain($subjectNames),
+            'subject_hashtags' => implode(' ', $subjectHashtags),
+            'subject_type' => self::plain($primary['type_label'] ?? ''),
+            'hashtags' => self::hashtags([$mergeSubjectHashtags ? $subjectHashtags : [], $replaceTags ? [] : $tags, $meta['hashtags'] ?? '', $route['hashtags'] ?? []]),
             'post_type' => $post->post_type,
             'status' => $post->post_status,
             'publication_date' => $date?->format('Y-m-d') ?? '',

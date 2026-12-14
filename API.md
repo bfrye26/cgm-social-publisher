@@ -31,3 +31,46 @@ Ocoya documents a rate limit of 60 requests per minute. HTTP 429 uses the `Retry
 ## Verification scope
 
 The [documentation index](https://docs.ocoya.com/llms.txt) links the [OpenAPI YAML](https://docs.ocoya.com/openapi.yaml). The raw YAML was unavailable in this environment. The rendered OpenAPI-backed REST reference and [Ocoya's REST example](https://www.ocoya.com/blog/n8n-social-media-posting-with-ocoya-api) supplied the endpoint and payload contracts. The adapter test exercises those contracts with mocked WordPress HTTP responses. An authenticated Ocoya account and connected social channels are needed to verify live scheduling, platform delivery, and the actual publication times.
+
+# CGM Nexus subjects integration
+
+When the CGM Nexus plugin is active, the publisher pulls the subjects an article is classified with — games, topics, companies, franchises, platforms, people — as ready-to-use tags. The integration is read-only and never writes classification.
+
+## Surfaces consumed
+
+| Surface | Contract | Use |
+| --- | --- | --- |
+| PHP | `cgm_nexus_post_tags( $post_id, $args )` | Primary channel. Same-site call, no HTTP or authentication overhead. `$args`: `include_inherited` (bool), `types` (string[]), `limit` (int). |
+| REST | `GET /cgm-nexus/v1/posts/{id}/tags` | Equivalent payload for external consumers; not called by this plugin. Published posts are public, drafts need edit access. |
+| REST | `GET /cgm-nexus/v1/tags?post_ids=1,2,3` | Batch variant (up to 50 posts). |
+| Action | `cgm_nexus_associations_changed( int $post_id, array $event )` | Fires after Nexus commits a subject change. The publisher flushes its per-request subject cache and requeues the article so captions re-plan. |
+
+The payload contains `post_id`, `post_url`, `version`, `primary`, `tags[]` (id, name, disambiguator, type, type_label, role, origin, slug, hashtag, url, via), `names[]`, `hashtags[]` and `counts`. `CGM\SocialPublisher\Nexus::forPost()` normalizes it, drops malformed entries, caches per request only (queue workers always read fresh classification) and exposes the `cgm_sp_subjects` filter for adjustments.
+
+## Settings
+
+`Settings['subjects']` (saved under `cgm_sp_config`, editable under **Settings > Subjects and tags (CGM Nexus)**):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Pull subjects from Nexus when available. |
+| `source` | `nexus` | `{hashtags}` tag source: `nexus` (subjects replace raw post tags, falling back to tags when the article has no subjects), `both` (subjects then tags), `tags` (WordPress tags only). |
+| `hashtags` | `true` | Include subject hashtags in `{hashtags}`. `{subject_hashtags}` is always available explicitly. |
+| `include_inherited` | `false` | Also include subjects inherited from the Nexus relationship graph, not only editor choices. |
+| `types` | `[]` | Restrict to subject types (for example `game`, `topic`); empty means all. |
+| `limit` | `12` | Maximum subjects per article (1–50). |
+
+Meta hashtags (`_cgm_hashtags`), route hashtags and platform hashtags are still merged after the tag source. Manual and platform captions are unaffected.
+
+## Template variables and rules
+
+| Variable | Value |
+| --- | --- |
+| `{subject}` | Primary subject name, or the first subject when no primary is set. |
+| `{subjects}` | Comma-separated subject names. |
+| `{subject_hashtags}` | Space-separated subject hashtags, for example `#ResidentEvil4 #SurvivalHorror`. |
+| `{subject_type}` | Primary subject type label, for example `Game`. |
+
+Rule conditions can match `subject` (primary name, slug or entity ID), `subjects` (all names, slugs and IDs) and `subject_type` (any subject type on the article). Conditional blocks work as usual: `[if subject_hashtags]{subject_hashtags}[/if]`.
+
+The editor modal shows the article's subjects as chips, the article REST detail (`GET /cgm-sp/v1/posts/{id}`) includes a `subjects` payload, and Diagnostics lists CGM Nexus under Integrations. When Nexus is inactive, disabled, or the article has no subjects, every subject variable is empty and WordPress tags remain the hashtag source.

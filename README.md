@@ -2,7 +2,7 @@
 
 CGM Social Publisher is a WordPress plugin for preparing and verifying editorial social distribution through the [Ocoya](https://www.ocoya.com/) API.
 
-> **Beta status:** `1.0.0-beta.4` is a staging beta. It has not been certified against a live Ocoya account or a production cron, cache, and hosting setup. Review the release gates and operational warnings in [readme.txt](readme.txt) before production use.
+> **Beta status:** `1.0.0-beta.5` is a staging beta. It has not been certified against a live Ocoya account or a production cron, cache, and hosting setup. Review the release gates and operational warnings in [readme.txt](readme.txt) before production use.
 
 ## Requirements
 
@@ -10,6 +10,7 @@ CGM Social Publisher is a WordPress plugin for preparing and verifying editorial
 - PHP 8.1 or later
 - An Ocoya API key for the intended brands and connected channels
 - Action Scheduler 4.2.0 (bundled under `vendor/woocommerce/action-scheduler`; an existing compatible installation can stay active)
+- Optional: [CGM Nexus](../cgm-nexus/) for curated article subjects (tags and hashtags)
 
 ## Installation
 
@@ -23,6 +24,10 @@ After activation:
 4. Select post types and enable publishing in **Social Publisher > Settings**.
 
 See [readme.txt](readme.txt) for staging installation steps, operating modes, recall behaviour, integrations, and release gates. See [API.md](API.md) for the Ocoya REST integration details.
+
+## CGM Nexus subjects
+
+When CGM Nexus is active, the publisher pulls the subjects an article is classified with (games, topics, companies, franchises, platforms, people) through Nexus's read-only post tags API. Subjects feed the `{subject}`, `{subjects}`, `{subject_hashtags}` and `{subject_type}` template variables, the `{hashtags}` variable, and the `subject`, `subjects` and `subject_type` rule fields. Configure the behaviour under **Social Publisher > Settings > Subjects and tags (CGM Nexus)**; without Nexus, WordPress tags remain the source. Subject changes in Nexus requeue the article automatically. See [API.md](API.md) for the contract.
 
 ## Development
 

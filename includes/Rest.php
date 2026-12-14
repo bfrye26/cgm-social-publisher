@@ -1,8 +1,16 @@
 <?php
+/**
+ * Admin REST API: settings, accounts, deliveries, article planning and
+ * editorial actions under the cgm-sp/v1 namespace.
+ *
+ * @package CGM\SocialPublisher
+ */
 
 declare(strict_types=1);
 
 namespace CGM\SocialPublisher;
+
+defined('ABSPATH') || exit;
 
 use DateTimeImmutable;
 use DateTimeZone;
@@ -15,7 +23,10 @@ final class Rest {
     private const MODES = ['verified', 'direct', 'delayed', 'manual'];
     private const OWNERSHIP = ['preserve', 'wordpress', 'conflict'];
     private const ACTIONS = [
-        'recall'=>'recall', 'dismiss_recall'=>'recall', 'resolve_recall'=>'recall', 'prepare_replacement'=>'recall',
+        'recall' => 'recall',
+        'dismiss_recall' => 'recall',
+        'resolve_recall' => 'recall',
+        'prepare_replacement' => 'recall',
         'approve' => 'approve',
         'schedule' => 'schedule',
         'cancel' => 'cancel',
@@ -27,7 +38,7 @@ final class Rest {
         'resolve_remote' => 'schedule',
     ];
     private const SETTINGS_FIELDS = [
-        'templates' => ['template', 'templates', 'platforms', 'fallback_image', 'type_images', 'description_priority', 'image_priority'],
+        'templates' => ['template', 'templates', 'platforms', 'fallback_image', 'type_images', 'description_priority', 'image_priority', 'subjects'],
         'rules' => ['rules'],
         'accounts' => ['routes'],
     ];
@@ -123,7 +134,7 @@ final class Rest {
 
         return [
             'enabled' => (bool) Settings::get()['enabled'],
-            'recalls'=>Recall::alerts(),
+            'recalls' => Recall::alerts(),
             'queue_error' => function_exists('as_schedule_single_action') ? '' : 'Action Scheduler is unavailable.',
             'counts' => [
                 'deliveries' => (int) $recent['total'],
@@ -228,7 +239,9 @@ final class Rest {
         if (is_wp_error($snapshot)) {
             return $snapshot;
         }
-        if ($post->post_status==='trash') return self::forbidden();
+        if ($post->post_status === 'trash') {
+            return self::forbidden();
+        }
         $stored = $state['overrides'] ?? [];
         if (!self::can('schedule') && self::scheduleFields($overrides) !== self::scheduleFields($stored)) {
             return self::forbidden();
@@ -332,9 +345,10 @@ final class Rest {
             'state' => self::publicState($state),
             'plan' => Engine::plan($post->ID, $overrides ?? ($state['overrides'] ?? []), $settings, true),
             'deliveries' => Store::deliveries($post->ID),
-            'recall'=>Recall::detail($post->ID, $state),
+            'recall' => Recall::detail($post->ID, $state),
+            'subjects' => Nexus::forPost($post->ID, ($settings ?? Settings::get())['subjects'] ?? []),
             'permissions' => [
-                'recall'=>self::can('recall'),
+                'recall' => self::can('recall'),
                 'edit' => self::can('edit'),
                 'approve' => self::can('approve'),
                 'schedule' => self::can('schedule'),
@@ -380,15 +394,17 @@ final class Rest {
         }
         $expected = (int) ($state['revision'] ?? 0);
         $overrides = $state['overrides'] ?? [];
-        if ($post->post_status==='trash' && !Recall::handles($action)) return self::forbidden();
+        if ($post->post_status === 'trash' && !Recall::handles($action)) {
+            return self::forbidden();
+        }
         if (Recall::handles($action)) {
             if (empty($state) || !isset($input['revision']) || ($input['confirm'] ?? false)!==true) {
-                return self::error('confirm_recall','Confirm the action on the current article version.',409);
+                return self::error('confirm_recall', 'Confirm the action on the current article version.', 409);
             }
-            return Recall::action($post,$state,$action);
+            return Recall::action($post, $state, $action);
         }
-        if (in_array($action,['redistribute','schedule','enroll'],true) && !in_array($state['recall_state']??'none',['none','replacement'],true)) {
-            return self::error('recall_freeze','Publishing is frozen. Resolve the recall and prepare a replacement first.',409);
+        if (in_array($action, ['redistribute', 'schedule', 'enroll'], true) && !in_array($state['recall_state'] ?? 'none', ['none', 'replacement'], true)) {
+            return self::error('recall_freeze', 'Publishing is frozen. Resolve the recall and prepare a replacement first.', 409);
         }
         if ($action === 'enroll') {
             if ($post->post_status !== 'future') {
@@ -514,7 +530,9 @@ final class Rest {
                 return self::error('caption', 'Enter a caption of up to 20,000 bytes.');
             }
             $text = sanitize_textarea_field($input['text']);
-            if ($text !== '') $clean['text'] = $text;
+            if ($text !== '') {
+                $clean['text'] = $text;
+            }
         }
         if (isset($input['media_id'])) {
             $image = filter_var($input['media_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);

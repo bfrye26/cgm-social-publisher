@@ -1,8 +1,16 @@
 <?php
+/**
+ * Optional AI caption suggestions: queued jobs, provider budgets, link
+ * preservation checks and redaction. Suggestions always need human review.
+ *
+ * @package CGM\SocialPublisher
+ */
 
 declare(strict_types=1);
 
 namespace CGM\SocialPublisher;
+
+defined('ABSPATH') || exit;
 
 use WP_Error;
 use WP_REST_Request;

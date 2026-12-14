@@ -1,7 +1,7 @@
 === CGM Social Publisher ===
 Requires at least: 6.9
 Requires PHP: 8.1
-Stable tag: 1.0.0-beta.4
+Stable tag: 1.0.0-beta.5
 License: GPL-3.0-or-later
 
 == Emergency social recall ==
@@ -29,10 +29,20 @@ Use a reliable cron runner at least every minute. With system cron, run wp cron 
 
 Map ACF, Meta Box or native meta keys in Settings. Use cgm_sp_publication_url to supply the primary public permalink, cgm_sp_metadata for metadata, cgm_sp_canonical_url for canonical selection and cgm_sp_provider for a replacement provider. Template example: {headline} [if review_score]({review_score})[/if] {article_url}. Alerts fire on cgm_sp_alert with article ID, severity and message.
 
+When CGM Nexus is active, the publisher reads the subjects an article is classified with through the Nexus post tags API (cgm_nexus_post_tags; REST GET /cgm-nexus/v1/posts/{id}/tags). Subjects supply {subject}, {subjects}, {subject_hashtags} and {subject_type} template variables and the subject, subjects and subject_type rule fields. Settings > Subjects and tags controls the hashtag source (Nexus subjects, WordPress tags, or both), inherited subjects, subject types and the subject limit. Without Nexus or without subjects on an article, WordPress tags remain the fallback. Subject changes in Nexus requeue the article. The cgm_sp_subjects filter can adjust the normalized payload.
+
 AI suggestions are manual. External services require CGM_SP_AI_KEY, model, pricing and a monthly budget. For a trusted local model define CGM_SP_AI_ENDPOINT as the full OpenAI-compatible chat completions URL in wp-config.php. Use a separate local credential where required. Keep unpublished AI input disabled unless approved. Review every suggestion, including links and scores.
+
+== Changelog ==
+
+= 1.0.0-beta.5 =
+* Added CGM Nexus subjects integration: template variables, hashtag sources, rule fields, settings panel, editor subject chips and automatic requeue on subject changes.
+* Cleanup pass: consistent formatting and file headers across all PHP classes, removed unused Store::recentDeliveries(), Store::logs() and Recall::WORKING, explicit editor capability list.
+
+= 1.0.0-beta.4 =
+* Staging beta baseline.
 
 == Release gates ==
 
 This staging beta has no live service certification. The raw Ocoya OpenAPI file could not be fetched. The adapter uses the rendered REST reference documented in API.md. Verify the raw contract, production cron execution, live credentials, provider timings, each connected platform, UI accessibility, site-specific metadata, production cache behaviour and load before release. No external posts were published in development.
-
 

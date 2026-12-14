@@ -169,9 +169,11 @@ function Quick({id,close}){
  const thumb=specific?src:(v.media_id&&picture?.id===v.media_id?picture.url:shared?.preview_media_url);
  const networkStyle=key==='instagram';
  return modal(note,h(RecallControls,{id,onUpdate:r=>{if(!dirty)apply(r);else notice(['warning','Recall state changed. Reopen the article before saving overrides.']);}}),h('div',{className:'cgms-layout'},
- h('div',{className:'cgms-fields'},
- h('div',{className:'cgms-label'},h(CheckboxControl,{label:'Share this article',checked:enabled,disabled:!can,onChange:enabled=>change({enabled,...(!enabled?{}:v.account_ids?.length===0?{account_ids:undefined}:{})})}),sub(brand?.name||'No brand')),
- enabled&&h(F,{},
+  h('div',{className:'cgms-fields'},
+  h('div',{className:'cgms-label'},h(CheckboxControl,{label:'Share this article',checked:enabled,disabled:!can,onChange:enabled=>change({enabled,...(!enabled?{}:v.account_ids?.length===0?{account_ids:undefined}:{})})}),sub(brand?.name||'No brand')),
+  d.subjects?.tags?.length>0&&h('div',{className:'cgms-subjects'},h('strong',{},'Subjects from CGM Nexus'),
+  h('div',{className:'cgms-chips'},...d.subjects.tags.map(s=>h('span',{key:s.id||s.name,className:'cgms-subject',title:(s.type_label||s.type||'')+(s.origin==='inherited'?' · inherited':'')},s.name)))),
+  enabled&&h(F,{},
  h('div',{className:'cgms-group'},
  h('div',{className:'cgms-label'},h('strong',{},'Share to'),btn('Use defaults',()=>change({account_ids:undefined}),!can||v.account_ids==null,'link')),
  h('div',{className:'cgms-chips'},...accounts.map(a=>h('button',{type:'button',key:a.id,className:'cgms-chip',disabled:!can||busy,'aria-pressed':chosen.includes(a.id),title:accountName(a),onClick:()=>toggleAccount(a)},icon(a.platform),name(a.platform),accounts.filter(b=>b.platform===a.platform).length>1?' · '+accountName(a):'',chosen.includes(a.id)?' ✓':''))),

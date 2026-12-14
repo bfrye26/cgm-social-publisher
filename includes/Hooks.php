@@ -1,8 +1,16 @@
 <?php
+/**
+ * WordPress change detection: status transitions, saves, term and metadata
+ * edits, deletions and CGM Nexus subject changes feed the durable queue.
+ *
+ * @package CGM\SocialPublisher
+ */
 
 declare(strict_types=1);
 
 namespace CGM\SocialPublisher;
+
+defined('ABSPATH') || exit;
 
 final class Hooks {
     private static array $pending = [];
@@ -17,6 +25,7 @@ final class Hooks {
         add_action('set_object_terms', [self::class, 'termsChanged'], 10, 6);
         add_action('deleted_term_relationships', [self::class, 'relationshipRemoved']);
         add_action('cgm_game_linker_relationships_updated', [self::class, 'relationshipRemoved']);
+        add_action('cgm_nexus_associations_changed', [self::class, 'subjectsChanged'], 10, 2);
         foreach (['added_post_meta', 'updated_post_meta', 'deleted_post_meta'] as $hook) {
             add_action($hook, [self::class, 'metadataChanged'], 10, 3);
         }
@@ -86,7 +95,7 @@ final class Hooks {
         }
         $status = $post->post_status;
         if ($before && $before->post_password === '' && $post->post_password !== '' &&
-            in_array($before->post_status, ['publish','future'],true) && class_exists(Recall::class)) {
+            in_array($before->post_status, ['publish', 'future'], true) && class_exists(Recall::class)) {
             Store::touch($id, 'unpublish');
             Recall::automatic($id, 'password protection');
             return;
@@ -139,6 +148,12 @@ final class Hooks {
     }
 
     public static function relationshipRemoved(int $id): void {
+        self::relatedContentChanged($id);
+    }
+
+    /** CGM Nexus reclassified an article: drop cached subjects and re-plan its captions. */
+    public static function subjectsChanged(int $id, array $event = []): void {
+        Nexus::flush($id);
         self::relatedContentChanged($id);
     }
 
@@ -219,6 +234,8 @@ final class Hooks {
         self::$deleting[$id] = true;
         unset(self::$pending[$id]);
         Store::touch($id, 'delete');
-        if (class_exists(Recall::class) && $post->post_status==='publish') Recall::automatic($id, 'permanent deletion');
+        if (class_exists(Recall::class) && $post->post_status === 'publish') {
+            Recall::automatic($id, 'permanent deletion');
+        }
     }
 }

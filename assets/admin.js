@@ -11,6 +11,7 @@
     const zone = config.timezone || 'UTC';
     const caps = config.caps || {};
     const postTypes = config.postTypes || {};
+    const nexusAvailable = !!config.nexus;
     const pages = [
         { id: 'overview', title: 'Overview', icon: 'dashboard', group: 'Publishing' },
         { id: 'calendar', title: 'Calendar', icon: 'calendar-alt', group: 'Publishing' },
@@ -1129,7 +1130,7 @@ function RecallPolicy(){
 
     const ruleFields = [
         'post_type', 'category', 'tag', 'taxonomy', 'author', 'domain', 'brand', 'channel', 'content_score', 'review_score',
-        'sponsored', 'syndicated', 'status', 'field',
+        'sponsored', 'syndicated', 'status', 'subject', 'subjects', 'subject_type', 'field',
     ];
     const operatorOptions = [
         ['equals', 'Equals'], ['not_equals', 'Does not equal'], ['contains', 'Contains'], ['not_contains', 'Does not contain'],
@@ -1239,11 +1240,12 @@ function RecallPolicy(){
         { id: 'starter-summary', name: 'Summary and link', body: '{headline}\n\n{description}\n\n{article_url}' },
         { id: 'starter-review', name: 'Review', body: '{headline}\n[if review_score]Score {review_score}\n[/if]\n{article_url}' },
         { id: 'starter-hashtags', name: 'Brand hashtags', body: '{headline}\n\n{article_url}\n[if hashtags]{hashtags}[/if]' },
+        { id: 'starter-subjects', name: 'Nexus subjects', body: '{headline}\n\n{article_url}\n[if subject_hashtags]{subject_hashtags}[/if]' },
     ];
     const templateVariables = [
         'headline', 'description', 'excerpt', 'meta_description', 'article_url', 'canonical_url', 'author', 'category', 'tags', 'hashtags',
         'review_score', 'product_name', 'game_name', 'publisher', 'developer', 'release_date', 'brand', 'domain', 'tldr_1', 'tldr_2',
-        'tldr_3', 'publication_date',
+        'tldr_3', 'publication_date', 'subject', 'subjects', 'subject_hashtags',
     ];
 
     function Templates() {
@@ -1410,7 +1412,9 @@ function RecallPolicy(){
                         ['Last connection error', connection.error], ['Discovered brands', data.brands], ['Discovered channels', data.channels],
                     ] }),
                     data.capabilities && h('details', { className: 'cgms-disclosure' },
-                        h('summary', null, t('Provider capabilities')), h('pre', null, JSON.stringify(data.capabilities, null, 2)))));
+                        h('summary', null, t('Provider capabilities')), h('pre', null, JSON.stringify(data.capabilities, null, 2)))),
+                h(Panel, { title: t('Integrations'), description: t('Optional plugins and hooks detected on this site.') },
+                    h(Facts, { entries: Object.entries(data.integrations || {}).map(([name, active]) => [phrase(name), toggle(active)]) })));
         });
     }
 
@@ -1442,8 +1446,10 @@ function RecallPolicy(){
                 debounce: value.debounce, delay: value.delay, allow_media: value.allow_media, fallback_image: value.fallback_image,
                 type_images: value.type_images, description_priority: words(descriptionPriority), image_priority: words(imagePriority),
                 fields: value.fields, platforms: value.platforms, retention: value.retention, batch_size: value.batch_size,
-                concurrency: value.concurrency, max_retries: value.max_retries, email: value.email,
+                concurrency: value.concurrency, max_retries: value.max_retries, email: value.email, subjects: value.subjects,
             };
+            const subjects = value.subjects || {};
+            const setSubject = (field, input) => set('subjects', { ...subjects, [field]: input });
             return h(Fragment, null,
                 h(Panel, { title:t('Ocoya API key'), description:t('Manage your connection and discover social accounts.'), tools:h(Button,{onClick:()=>{window.location.hash='accounts';}}, t('Manage API key')) }),
                 h(RecallPolicy),
@@ -1474,6 +1480,22 @@ function RecallPolicy(){
                         h('div', { className: 'cgms-grid cgms-grid-two' }, fieldKeys.map((field) => h(Text, {
                             key: field, label: phrase(field), value: (value.fields || {})[field], onChange: (input) => set('fields', { ...value.fields, [field]: input }),
                         }))))),
+                h(Panel, { title: t('Subjects and tags (CGM Nexus)'), description: t('Pull the subjects an article is classified with from CGM Nexus for caption variables, hashtags and rules.') },
+                    !nexusAvailable && h(Notice, { type: 'warning' }, t('CGM Nexus is not active on this site. WordPress tags remain the fallback source.')),
+                    h(Check, { label: t('Use CGM Nexus subjects'), checked: subjects.enabled !== false, onChange: (input) => setSubject('enabled', input) }),
+                    h('div', { className: 'cgms-grid cgms-grid-two' },
+                        h(Select, { label: t('Hashtag source'), value: subjects.source || 'nexus',
+                            options: [['nexus', 'Nexus subjects, falling back to tags'], ['both', 'Nexus subjects and WordPress tags'], ['tags', 'WordPress tags only']],
+                            onChange: (input) => setSubject('source', input) }),
+                        h(NumberField, { label: t('Maximum subjects'), min: 1, max: 50, value: subjects.limit, onChange: (input) => setSubject('limit', input) }),
+                        h(Text, { label: t('Subject types'), value: list(subjects.types).join(', '),
+                            help: t('Optional list such as game, topic, company. Leave empty for all types.'),
+                            onChange: (input) => setSubject('types', words(input)) })),
+                    h(Check, { label: t('Include inherited subjects'), help: t('Add subjects inherited from the relationship graph, not only editor choices.'),
+                        checked: !!subjects.include_inherited, onChange: (input) => setSubject('include_inherited', input) }),
+                    h(Check, { label: t('Add subject hashtags to {hashtags}'), checked: subjects.hashtags !== false, onChange: (input) => setSubject('hashtags', input) }),
+                    h('p', null, t('Template variables:'), ' ', h('code', null, '{subject}'), ', ', h('code', null, '{subjects}'), ', ', h('code', null, '{subject_hashtags}'), '. ',
+                        t('Rules can match subject, subjects and subject_type.'))),
                 h(Panel, { title: t('Platform defaults') },
                     h(Select, { label: t('Platform'), value: platformName, options: [['', 'Choose a platform'], ...available.map((name) => [name, phrase(name)])],
                         onChange: setPlatformName }),

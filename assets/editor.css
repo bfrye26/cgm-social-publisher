@@ -201,6 +201,36 @@ button.cgms-chip:disabled {
     cursor: not-allowed;
 }
 
+.cgms-subjects {
+    display: grid;
+    gap: 6px;
+    margin-block: 8px;
+    font-size: 12px;
+}
+
+.cgms-subjects strong {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .02em;
+    color: var(--cgms-muted, #6d6480);
+}
+
+span.cgms-subject {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    padding: 3px 8px;
+    border: 1px solid #d6cfdf;
+    border-radius: 16px;
+    background: #f7f4fb;
+    color: var(--cgms-foreground);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
 .cgms-icon {
     display: inline-grid;
     width: 21px;

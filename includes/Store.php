@@ -1,8 +1,16 @@
 <?php
+/**
+ * Durable queue storage: custom tables for article intents, deliveries and
+ * logs, plus Action Scheduler enqueueing, leases and reconciliation sweeps.
+ *
+ * @package CGM\SocialPublisher
+ */
 
 declare(strict_types=1);
 
 namespace CGM\SocialPublisher;
+
+defined('ABSPATH') || exit;
 
 final class Store {
     public const SCHEMA_VERSION = '1.0.0.4';
@@ -518,14 +526,6 @@ final class Store {
         if (!empty($row['due_at']) && self::actionSchedulerReady() && function_exists('as_unschedule_action')) {
             as_unschedule_action('cgm_sp_sync', self::actionArgs($row), self::GROUP);
         }
-    }
-
-    public static function recentDeliveries(int $limit = 100, int $offset = 0): array {
-        return self::queryDeliveries([], $limit, $offset)['items'];
-    }
-
-    public static function logs(int $id = 0, int $limit = 100, int $offset = 0): array {
-        return self::queryLogs(['post_id' => $id], $limit, $offset)['items'];
     }
 
     public static function queryDeliveries(array $filters, int $limit = 100, int $offset = 0): array {
