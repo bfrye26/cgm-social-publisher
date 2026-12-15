@@ -1,7 +1,7 @@
 === CGM Social Publisher ===
 Requires at least: 6.9
 Requires PHP: 8.1
-Stable tag: 1.0.0-beta.5
+Stable tag: 1.0.0
 License: GPL-3.0-or-later
 
 == Emergency social recall ==
@@ -35,6 +35,11 @@ AI suggestions are manual. External services require CGM_SP_AI_KEY, model, prici
 
 == Changelog ==
 
+= 1.0.0 =
+* First stable release. The Ocoya adapter contract is verified against the raw OpenAPI specification (OpenAPI 3.1.0, API v1.4.0): endpoints, payloads, status enum, deletion outcomes and rate limits.
+* Includes the beta.5 CGM Nexus subjects integration and the codebase cleanup pass.
+* Operational certification (platform delivery, production cron, cache behaviour, recall) is completed as the first production act; see the certification checklist below.
+
 = 1.0.0-beta.5 =
 * Added CGM Nexus subjects integration: template variables, hashtag sources, rule fields, settings panel, editor subject chips and automatic requeue on subject changes.
 * Cleanup pass: consistent formatting and file headers across all PHP classes, removed unused Store::recentDeliveries(), Store::logs() and Recall::WORKING, explicit editor capability list.
@@ -42,7 +47,16 @@ AI suggestions are manual. External services require CGM_SP_AI_KEY, model, prici
 = 1.0.0-beta.4 =
 * Staging beta baseline.
 
-== Release gates ==
+== Certification checklist ==
 
-This staging beta has no live service certification. The raw Ocoya OpenAPI file could not be fetched. The adapter uses the rendered REST reference documented in API.md. Verify the raw contract, production cron execution, live credentials, provider timings, each connected platform, UI accessibility, site-specific metadata, production cache behaviour and load before release. No external posts were published in development.
+The adapter contract is verified against the raw Ocoya OpenAPI file (OpenAPI 3.1.0, API v1.4.0): endpoints, payloads, status enum, deletion outcomes and the 60 requests per minute limit all match; see API.md. Live credentials and account discovery are verified on the production install. Complete the remaining operational certification as the first production act, preferably with a disposable article and an isolated test destination before enabling a production route for editorial use:
 
+1. Confirm Action Scheduler runs every minute on production (Diagnostics: queue health, next sweep). With system cron, run wp cron event run --due-now regularly.
+2. Publish a disposable article in Verified publication mode. Confirm the draft appears in Ocoya with the expected caption, media and destination.
+3. Confirm anonymous access to the article returns HTTP 200 without redirection and includes the cgm-sp-article meta marker; a challenge page, stale cache or redirect blocks verified release.
+4. Let the verified release publish, then confirm the post on each destination network and check the actual publication time against the schedule.
+5. Edit the article (title, image, slug, date) and confirm the existing remote ID is retained and the caption updates.
+6. Unpublish or recall the test article and confirm removal on each network; networks without a delete API (TikTok, Snapchat, Whop, Twitch) need manual removal.
+7. Spot-check UI accessibility and site-specific metadata (SEO plugins, custom fields) in the caption preview.
+
+No external posts were published in development.

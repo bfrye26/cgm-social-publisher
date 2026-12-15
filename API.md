@@ -30,7 +30,9 @@ Ocoya documents a rate limit of 60 requests per minute. HTTP 429 uses the `Retry
 
 ## Verification scope
 
-The [documentation index](https://docs.ocoya.com/llms.txt) links the [OpenAPI YAML](https://docs.ocoya.com/openapi.yaml). The raw YAML was unavailable in this environment. The rendered OpenAPI-backed REST reference and [Ocoya's REST example](https://www.ocoya.com/blog/n8n-social-media-posting-with-ocoya-api) supplied the endpoint and payload contracts. The adapter test exercises those contracts with mocked WordPress HTTP responses. An authenticated Ocoya account and connected social channels are needed to verify live scheduling, platform delivery, and the actual publication times.
+The adapter is verified against the raw [OpenAPI YAML](https://docs.ocoya.com/openapi.yaml) (OpenAPI 3.1.0, Ocoya API v1.4.0). The server URL, `X-API-Key` security scheme, and all eight operations match: `GET /me`, `GET /brands`, `GET /brands/{brandId}`, `GET /channels?brandId=`, `POST /post?brandId=`, `PATCH /post/{postId}`, `GET /post/{postId}`, `DELETE /post/{postId}`. Request bodies (`caption`, `mediaUrls` up to ten, `channelIds`, `scheduledAt`, `publishNow`), the `postGroupId` acknowledgment, the eight-state status enum, the `networkDeletes` outcomes (`deleted`, `already-gone`, `unsupported`, `failed`), the no-delete-API networks (TikTok, Snapchat, Whop, Twitch), and the 60 requests per minute rate limit all match the adapter. `GET /post/{postId}` does not document `publishResults`; the adapter falls back to the `posts[]` variations, which the schema requires.
+
+Live certification is still required before production release: scheduling and publication times on each connected platform, production cron execution, cache behaviour for the verified-release URL check, and recall outcomes against real network copies. The adapter test exercises the contracts with mocked WordPress HTTP responses; no external posts were published in development.
 
 # CGM Nexus subjects integration
 
