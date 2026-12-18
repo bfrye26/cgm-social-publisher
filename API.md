@@ -9,7 +9,7 @@ The adapter calls the REST API at `https://www.app.ocoya.com/api/_public/v1`. Wo
 | Verify connection | `GET /me` | Validate the authenticated account ID. The adapter discards the email and other profile fields. |
 | List and inspect brands | `GET /brands`, `GET /brands/{brandId}` | Return brand IDs and display names. |
 | List channels | `GET /channels?brandId={brandId}` | Return the Ocoya channel ID, display name, and provider slug. X uses `twitter`. |
-| Create a draft | `POST /post?brandId={brandId}` | Send `caption`, `mediaUrls`, and a `channelIds` array. The worker uses one destination per draft for independent retries and overrides. Omit `scheduledAt` for a draft. |
+| Create a draft | `POST /post?brandId={brandId}` | Send `caption`, `mediaUrls`, and a `channelIds` array. Distribution is strictly opt-in per article; the worker bundles all selected channels sharing the same caption, media, and schedule into one Ocoya post (`channelIds`), only creating an additional post when a platform has explicit per-platform overrides. Omit `scheduledAt` for a draft. |
 | Update a draft | `PATCH /post/{postId}` | Replace the caption, media, and channel selection. Send `scheduledAt: null` to keep the post unscheduled. An empty `mediaUrls` array removes previous media. |
 | Schedule or unschedule | `PATCH /post/{postId}` | Send `scheduledAt` as UTC ISO 8601 to schedule or `null` to take it off the calendar. |
 | Publish now | `PATCH /post/{postId}` | Send `publishNow: true` on the existing post. Read its status to confirm the outcome. |

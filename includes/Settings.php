@@ -13,7 +13,7 @@ final class Settings {
     public static function get(): array {
         return array_replace([
             'enabled' => false, 'post_types' => ['post'], 'drafts' => false, 'debounce' => 20, 'delay' => 0,
-            'mode' => 'verified', 'ownership' => 'preserve', 'allow_media' => false, 'routes' => [],
+            'mode' => 'verified', 'ownership' => 'preserve', 'allow_media' => false, 'routes' => [], 'presets' => [],
             'templates' => [], 'platforms' => [], 'rules' => [], 'template' => "{description}\n\n{article_url}",
             'fields' => [
                 'meta_description' => '_keystone_seo_description',
@@ -48,7 +48,7 @@ final class Settings {
                 return $bad('Invalid value for ' . $key);
             }
         }
-        foreach (['post_types', 'description_priority', 'image_priority', 'templates', 'rules', 'routes'] as $key) {
+        foreach (['post_types', 'description_priority', 'image_priority', 'templates', 'rules', 'routes', 'presets'] as $key) {
             if (!array_is_list($v[$key])) {
                 return $bad('Expected a list for ' . $key);
             }
@@ -83,7 +83,7 @@ final class Settings {
         }
         $v['post_types'] = array_values(array_diff(array_intersect((array) $v['post_types'], get_post_types(['public' => true])), ['attachment']));
         $v['template'] = sanitize_textarea_field($v['template']);
-        foreach (['templates', 'routes', 'rules', 'platforms', 'fields', 'type_images', 'ai', 'subjects', 'description_priority', 'image_priority'] as $k) {
+        foreach (['templates', 'routes', 'rules', 'platforms', 'fields', 'type_images', 'ai', 'subjects', 'description_priority', 'image_priority', 'presets'] as $k) {
             if (!is_array($v[$k]) || strlen(wp_json_encode($v[$k])) > 250000) {
                 return $bad('Invalid ' . $k);
             }
@@ -147,6 +147,34 @@ final class Settings {
                 return $bad('Invalid platform settings.');
             }
         }
+        $presets = [];
+        foreach ($v['presets'] as $preset) {
+            if (!is_array($preset) || (isset($preset['id']) && !is_scalar($preset['id'])) || !is_string($preset['name'] ?? null) || trim($preset['name']) === '' || (isset($preset['brand_id']) && !is_string($preset['brand_id'])) || !is_array($preset['account_ids'] ?? null)) {
+                return $bad('Enter a preset name and select at least one channel.');
+            }
+            $id = trim((string) ($preset['id'] ?? ''));
+            if ($id === '') {
+                $id = wp_generate_uuid4();
+            }
+            $ids = [];
+            foreach ($preset['account_ids'] as $accountId) {
+                if (!is_string($accountId) || trim($accountId) === '') {
+                    return $bad('Enter a preset name and select at least one channel.');
+                }
+                $ids[] = trim($accountId);
+            }
+            $ids = array_values(array_unique($ids));
+            if (!$ids) {
+                return $bad('Enter a preset name and select at least one channel.');
+            }
+            $presets[] = [
+                'id' => $id,
+                'name' => trim($preset['name']),
+                'brand_id' => trim((string) ($preset['brand_id'] ?? '')),
+                'account_ids' => $ids,
+            ];
+        }
+        $v['presets'] = $presets;
         $ai = array_replace($base['ai'], array_intersect_key($v['ai'], $base['ai']));
         foreach (['enabled', 'allow_unpublished'] as $k) {
             $ai[$k] = rest_sanitize_boolean($ai[$k]);

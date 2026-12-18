@@ -53,7 +53,7 @@ final class Engine {
     }
 
     public static function plan(int $id, array $overrides, ?array $previewSettings = null, bool $editorPreview = false): array {
-        $result = ['items' => [], 'matches' => [], 'error' => '', 'route' => null, 'unavailable_accounts' => []];
+        $result = ['items' => [], 'channels' => [], 'matches' => [], 'error' => '', 'route' => null, 'unavailable_accounts' => []];
         $settings = array_replace(Settings::get(), $previewSettings ?? []);
         $post = get_post($id);
 
@@ -87,7 +87,7 @@ final class Engine {
             }
         }
         $result['route'] = ['brand_id' => (string) $route['brand_id'], 'domain' => $host];
-        if (array_key_exists('enabled', $overrides) && !$overrides['enabled']) {
+        if (($overrides['enabled'] ?? false) !== true) {
             return $result;
         }
 
@@ -137,6 +137,7 @@ final class Engine {
         $conditionFields = array_replace(array_fill_keys($fieldKeys, ''), $meta);
         $assignedTaxonomies = array_filter($terms, static fn (array $taxonomy): bool => !empty($taxonomy['lookup']));
         $accountIds = [];
+        $channelItems = [];
         $primarySubject = $subjects['primary'] ?: ($subjects['tags'][0] ?? null);
         $subjectRuleValues = [
             'subject' => array_values(array_filter([
@@ -254,11 +255,12 @@ final class Engine {
             if ($mediaId > 0 && $selectedImage === '') {
                 $validation = 'Select an available image attachment for this destination.';
             }
-            $result['items'][] = [
+            $channelItem = [
                 'post_id' => $id,
                 'brand_id' => (string) $route['brand_id'],
                 'account_id' => $accountId,
                 'platform' => $platform,
+                'channel' => $channel,
                 'text' => $text,
                 'url' => $publicationUrl,
                 'publication_url' => $publicationUrl,
@@ -270,12 +272,94 @@ final class Engine {
                 'mode' => $mode,
                 'ownership' => $overrides['ownership'] ?? $settings['ownership'] ?? 'preserve',
                 'validation' => $validation,
+                'character_limit' => self::characterLimit($platform, $mediaUrl, $platformSettings),
+                'customized' => ($manual !== '' || $templateId !== '' || !empty($platformOverride['media_id']) || isset($platformOverride['delay'])),
                 'description_source' => $manual !== '' ? 'manual' : $descriptionSource,
                 'image_source' => $mediaId > 0 ? 'manual' : $imageSource,
             ];
             if ($editorPreview) {
-                $result['items'][array_key_last($result['items'])]['preview_media_url'] = $selectedImage;
+                $channelItem['preview_media_url'] = $selectedImage;
             }
+            $channelItems[] = $channelItem;
+        }
+
+        $result['channels'] = $channelItems;
+        $groups = [];
+        foreach ($channelItems as $c) {
+            $sig = hash('sha256', serialize([$c['brand_id'], $c['text'], $c['media_url'], $c['release_gmt'], $c['embargo_gmt'], $c['mode'], $c['ownership']]));
+            $groups[$sig][] = $c;
+        }
+        $groups = array_values($groups);
+        usort($groups, static function (array $a, array $b): int {
+            $aCustomized = !in_array(false, array_column($a, 'customized'), true);
+            $bCustomized = !in_array(false, array_column($b, 'customized'), true);
+            if ($aCustomized !== $bCustomized) {
+                return $aCustomized <=> $bCustomized;
+            }
+            return count($b) <=> count($a);
+        });
+        $usedKeys = [];
+        foreach ($groups as $group) {
+            $first = $group[0];
+            $groupAccountIds = array_values(array_unique(array_column($group, 'account_id')));
+            sort($groupAccountIds);
+            $groupPlatforms = array_values(array_unique(array_column($group, 'platform')));
+            $bundleKey = 'bundle:' . $first['brand_id'];
+            if (!isset($usedKeys[$bundleKey])) {
+                $groupKey = $bundleKey;
+            } else {
+                $platformKey = 'custom:' . $first['platform'];
+                $groupKey = !isset($usedKeys[$platformKey]) ? $platformKey : ('custom:' . $first['account_id']);
+            }
+            $usedKeys[$groupKey] = true;
+
+            $validations = [];
+            $strictestLimit = 0;
+            $limitPlatform = '';
+            foreach ($group as $c) {
+                if ($c['validation'] !== '') {
+                    $validations[] = count($group) > 1 ? ucfirst($c['platform']) . ': ' . $c['validation'] : $c['validation'];
+                }
+                $cLimit = (int) ($c['character_limit'] ?? 0);
+                if ($cLimit > 0 && ($strictestLimit === 0 || $cLimit < $strictestLimit)) {
+                    $strictestLimit = $cLimit;
+                    $limitPlatform = $c['platform'];
+                }
+            }
+            $bundled = [
+                'post_id' => $first['post_id'],
+                'brand_id' => $first['brand_id'],
+                'account_id' => $groupKey,
+                'account_ids' => $groupAccountIds,
+                'platform' => count($groupPlatforms) === 1 ? $groupPlatforms[0] : 'multi',
+                'platforms' => $groupPlatforms,
+                'text' => $first['text'],
+                'url' => $first['url'],
+                'publication_url' => $first['publication_url'],
+                'canonical_url' => $first['canonical_url'],
+                'media_url' => $first['media_url'],
+                'media_deferred' => $first['media_deferred'],
+                'release_gmt' => $first['release_gmt'],
+                'embargo_gmt' => $first['embargo_gmt'],
+                'mode' => $first['mode'],
+                'ownership' => $first['ownership'],
+                'validation' => implode(' ', $validations),
+                'character_limit' => $strictestLimit,
+                'limit_platform' => $limitPlatform,
+                'description_source' => $first['description_source'],
+                'image_source' => $first['image_source'],
+                'channels' => array_map(static fn (array $c): array => [
+                    'account_id' => $c['account_id'],
+                    'platform' => $c['platform'],
+                    'channel' => $c['channel'],
+                    'validation' => $c['validation'],
+                    'character_limit' => $c['character_limit'],
+                ], $group),
+            ];
+            if ($editorPreview && array_key_exists('preview_media_url', $first)) {
+                $bundled['preview_media_url'] = $first['preview_media_url'];
+            }
+            $result['items'][] = $bundled;
         }
 
         if (!$accountIds && $result['unavailable_accounts']) {
@@ -687,6 +771,14 @@ final class Engine {
         return trim(preg_replace('/[ \t]+$/m', '', $text ?? $template) ?? $template);
     }
 
+    public static function characterLimit(string $platform, string $mediaUrl = '', array $settings = []): int {
+        $limit = (int) ($settings['character_limit'] ?? 0);
+        if ($limit > 0) {
+            return $limit;
+        }
+        return $platform === 'telegram' && $mediaUrl !== '' ? 1024 : (self::CHARACTER_LIMITS[$platform] ?? 0);
+    }
+
     private static function validate(string $platform, string $text, string $mediaUrl, array $settings): string {
         if (in_array($platform, self::VIDEO_PLATFORMS, true) || ($settings['media_type'] ?? '') === 'video') {
             return 'This destination requires a video workflow. Image-only publishing is unavailable.';
@@ -698,11 +790,7 @@ final class Engine {
         if (preg_match('//u', $text) !== 1) {
             return 'This caption contains invalid Unicode characters.';
         }
-        $defaultLimit = $platform === 'telegram' && $mediaUrl !== '' ? 1024 : (self::CHARACTER_LIMITS[$platform] ?? 0);
-        $limit = (int) ($settings['character_limit'] ?? 0);
-        if ($limit <= 0) {
-            $limit = $defaultLimit;
-        }
+        $limit = self::characterLimit($platform, $mediaUrl, $settings);
         $hashtagLimits = ['instagram' => 30, 'dribbble' => 12, 'tumblr' => 20];
         if (isset($hashtagLimits[$platform]) && preg_match_all('/(?<!\S)#[\p{L}\p{N}_]+/u', $text) > $hashtagLimits[$platform]) {
             return sprintf('This destination accepts up to %d hashtags.', $hashtagLimits[$platform]);

@@ -4,6 +4,7 @@ const {createElement:h,createPortal,useState:use,useEffect:effect,Fragment:F}=wp
 const {Button,Notice,SelectControl,TextControl,TextareaControl,CheckboxControl,Spinner,Modal}=wp.components;
 const {MediaUpload,MediaUploadCheck}=wp.blockEditor;
 const Menu=wp.editor.PluginMoreMenuItem||wp.editPost?.PluginMoreMenuItem;
+const Panel=wp.editor.PluginDocumentSettingPanel||wp.editPost?.PluginDocumentSettingPanel;
 const req=(path,method='GET',data)=>wp.apiFetch({path:'/cgm-sp/v1/posts/'+path,method,data});
 const when=t=>t&&t!=='0000-00-00 00:00:00'?wp.date.date('M j, Y · g:i a',t.includes('T')?t:t.replace(' ','T')+'Z',c.timezone):'On publication';
 const options=obj=>Object.entries(obj).map(([value,label])=>({value,label}));
@@ -14,65 +15,18 @@ const warn=text=>text&&h('div',{className:'cgms-warning',role:'status'},text);
 const net={facebook:['Facebook','f','#1768cd'],twitter:['X','X','#17191c'],x:['X','X','#17191c'],linkedin:['LinkedIn','in','#0967ab'],instagram:['Instagram','◎','#bc2974'],threads:['Threads','@','#18191b'],bluesky:['Bluesky','B','#1875eb'],pinterest:['Pinterest','P','#bd122c'],youtube:['YouTube','▶','#b91923'],tiktok:['TikTok','♪','#222']};
 const name=k=>net[k]?.[0]||k;
 const icon=k=>h('span',{className:'cgms-icon','aria-hidden':true,style:{'--network':net[k]?.[2]||'#475781'}},net[k]?.[1]||k?.slice(0,1).toUpperCase());
-function RecallControls({id, onUpdate}) {
-    const {createElement:e,useState:state,useEffect:effect,Fragment:Group}=wp.element;
-    const [data,set]=state(null),[busy,wait]=state(false),[error,fail]=state('');
-    const path='/cgm-sp/v1/posts/'+id;
-    const initial=()=>wp.apiFetch({path});
-    effect(()=>{
-        let live=true,timer;
-        async function poll(){
-            try {
-                const next=await initial();
-                if(!live)return;
-                set(next);
-                if(['queued','running','retry'].includes(next.recall?.state)) timer=setTimeout(poll,4000);
-            }catch(err){if(live)fail(err.message);}
-        }
-        poll();
-        return ()=>{live=false;clearTimeout(timer);};
-    },[id,busy]);
-    if(!data)return error?e('p',{role:'alert'},error):null;
-    const info=data.recall;
-    if(!info||!data.permissions.recall)return null;
-    async function run(action,question){
-        if(!window.confirm(question))return;
-        wait(true);fail('');
-        try {
-            const updated=await wp.apiFetch({path:path+'/actions',method:'POST',data:{action,confirm:true,revision:Number(data.state?.revision||0)}});
-            set(updated);
-            if(onUpdate)onUpdate(updated);
-        }catch(err){fail(err.message);}
-        finally{wait(false);}
-    }
-    const button=(label,action,question)=>e(wp.components.Button,{disabled:busy,isDestructive:action==='recall',variant:'secondary',onClick:()=>run(action,question)},label);
-    if(!info.can_recall&&info.state==='none')return null;
-    return e('section',{style:{padding:'12px',border:'1px solid #b85454',borderRadius:'8px',marginBlock:'12px'}},
-        e('strong',{},'Emergency social recall'),
-        e('p',{'aria-live':'polite'},({
-            none:'Applies to social posts managed by this plugin.',
-            queued:'Queued. Social distribution is frozen.',
-            running:'Verifying each network. Distribution is frozen.',
-            retry:'Waiting for another check. Verify urgent posts directly.',
-            confirm:'Review the published posts below. Distribution is frozen.',
-            manual:'Immediate manual cleanup required. Check each network.',
-            complete:'Recall processing finished. Check each result, including skipped posts.',
-            replacement:'Replacement drafts require explicit approval.',
-            dismissed:'Recall declined. Existing posts may still be live.'
-        })[info.state]),
-        info.state!=='none'&&e('ul',{},...info.rows.map((r,i)=>e('li',{key:i},r.platform+' · '+r.account_id+' · '+r.state+' · '+r.message))),
-        error&&e('p',{role:'alert'},error),
-        e('div',{style:{display:'flex',flexWrap:'wrap',gap:8}},
-            info.can_recall&&button('Recall social posts','recall','Remove ALL managed posts for this article, including older occurrences outside the automatic window? This cannot be undone. Pending schedules will also be cancelled.'),
-            info.state==='confirm'&&button('Keep live posts','dismiss_recall','Leave published social posts online?'),
-            info.state==='manual'&&button('Confirm manual cleanup','resolve_recall','Have you verified every affected account and manually removed all outstanding posts and schedules? This records your confirmation.'),
-            info.can_prepare&&data.permissions.schedule&&button('Prepare replacement','prepare_replacement','Prepare a new distribution for editorial approval?'),
-            info.state==='replacement'&&!Number(data.state.approved)&&data.permissions.approve&&button('Approve replacement','approve','Approve this saved version for publication when verified?')));
-}
+const RecallControls = window.CGMSPShared?.RecallControls || (() => null);
 
 function Launcher(){
- const [open,toggle]=use(false),[host,target]=use(null);
+ const [open,toggle]=use(false),[host,target]=use(null),[info,setInfo]=use(null),[rev,bump]=use(0);
  const id=wp.data.useSelect(s=>s('core/editor').getCurrentPostId(),[]);
+ const onChange=()=>bump(n=>n+1);
+ effect(()=>{
+   if(!id){setInfo(null);return;}
+   let live=true;
+   req(id).then(r=>{if(live)setInfo(r);}).catch(()=>{});
+   return()=>{live=false;};
+ },[id,rev]);
  effect(()=>{
    // The native More menu remains available when a custom editor replaces the toolbar.
    let slot=document.createElement('div');slot.className='cgms-slot';
@@ -82,12 +36,31 @@ function Launcher(){
    observer.observe(document.body,{childList:true,subtree:true});
    return()=>{observer.disconnect();slot.remove();};
  },[]);
+ const deliveries=info?.deliveries||[];
+ const [statusKey,statusLabel]=deliveries.some(d=>d.state==='failed'||d.state==='conflict'||d.state==='blocked')?['failed','Needs attention']
+   :deliveries.some(d=>d.state==='published')?['published','Published']
+   :deliveries.some(d=>d.state==='scheduled')?['scheduled','Scheduled']
+   :info?.state?.overrides?.enabled===true?['on','Opted in']
+   :['off','Off'];
+ const panelPlatforms=Array.from(new Set(
+   (info?.plan?.channels||info?.plan?.items||[]).flatMap(i=>i.platforms_list?.length?i.platforms_list:(i.platform?[i.platform]:[])).map(name)
+ ));
  const launch=()=>toggle(true);
- return h(F,{},host&&createPortal(h(Button,{className:'cgms-launch',icon:'share',label:'Social publishing',showTooltip:true,'aria-haspopup':'dialog',onClick:launch},'Social'),host),
+ const close=()=>{toggle(false);onChange();};
+ return h(F,{},
+ host&&createPortal(h(Button,{className:'cgms-launch',icon:'share',label:'Social publishing',showTooltip:true,'aria-haspopup':'dialog',onClick:launch},
+   'Social',statusKey!=='off'&&h('span',{className:'cgms-dot','data-status':statusKey,'aria-hidden':true})),host),
  Menu&&h(Menu,{icon:'share',onClick:launch},'Social publishing'),
- open&&h(Quick,{key:id,id,close:()=>toggle(false)}));
+ Panel&&h(Panel,{name:'cgm-social-publisher-panel',title:'Social Publishing',icon:'share'},
+   h('div',{className:'cgms-sidebar-box'},
+     h('div',{className:'cgms-sidebar-status'},
+       h('span',{className:'cgms-dot','data-status':statusKey,'aria-hidden':true}),
+       h('strong',{},statusKey==='off'?'Off — will not send':statusLabel)),
+     statusKey!=='off'&&panelPlatforms.length>0&&sub(panelPlatforms.join(', ')),
+     h(Button,{variant:'secondary',onClick:launch},statusKey==='off'?'Set up social sharing':'Edit social settings'))),
+ open&&h(Quick,{key:id,id,close,onSaved:onChange}));
 }
-function Quick({id,close}){
+function Quick({id,close,onSaved}){
  const {saving,unsaved}=wp.data.useSelect(s=>{const e=s('core/editor');return {saving:e.isSavingPost(),unsaved:e.isEditedPostDirty()};},[]);
  const [base,version]=use(0),[d,set]=use(null),[v,update]=use({}),[busy,wait]=use(false),[msg,notice]=use(null),[dirty,mark]=use(false),[sel,select]=use(''),[ai,suggest]=use(null),[job,track]=use(null);
  const [specific,scope]=use(false),[picture,pick]=use(null),[checking,verify]=use(false),[failed,failure]=use(false);
@@ -106,16 +79,16 @@ function Quick({id,close}){
  const dismiss=()=>{if(!busy&&(!dirty||window.confirm('Discard your unsaved social changes?')))close();};
  const modal=(...children)=>h(Modal,{className:'cgms-modal',title:'Social publishing',onRequestClose:dismiss,shouldCloseOnClickOutside:!dirty&&!busy,shouldCloseOnEsc:!busy},...children);
  if(!d)return modal(note||(!id?h('p',{},'Save this article as a draft first.'):h(Spinner)));
- const items=d.plan.items||[], modes={verified:'Verified publication',direct:'Direct scheduling',delayed:'Delayed scheduling',manual:'Manual approval'};
+ const ocoyaPosts=d.plan.items||[],channels=d.plan.channels||ocoyaPosts,modes={verified:'Verified publication',direct:'Direct scheduling',delayed:'Delayed scheduling',manual:'Manual approval'};
  const route=c.routes.find(r=>r.enabled&&r.brand_id===d.plan.route?.brand_id&&r.domains.includes(d.plan.route.domain))||c.routes.find(r=>r.enabled&&r.brand_id===d.plan.route?.brand_id&&r.domains.includes('*'));
  const brand=c.accounts.find(b=>b.id===route?.brand_id);
  const accounts=(route?.accounts||[]).filter(a=>brand?.channels.some(b=>b.id===a.id));
  const accountName=a=>brand?.channels.find(b=>b.id===a?.id)?.name||brand?.name||'';
- const chosen=(v.account_ids??items.map(i=>i.account_id)).filter(x=>accounts.some(a=>a.id===x));
+ const chosen=(v.account_ids??(channels.length?channels.map(i=>i.account_id):accounts.map(a=>a.id))).filter(x=>accounts.some(a=>a.id===x));
  const active=accounts.filter(a=>chosen.includes(a.id));
  const account=active.find(a=>a.id===sel)||active[0],key=account?.platform;
- const p=v.platforms?.[key]||{},item=items.find(i=>i.account_id===account?.id);
- const enabled=v.enabled??!Number(d.state?.cancelled||0);
+ const p=v.platforms?.[key]||{},item=channels.find(i=>i.account_id===account?.id);
+ const enabled=v.enabled===true&&!Number(d.state?.cancelled||0);
  const change=x=>{verify(true);mark(true);notice(null);update(old=>({...old,...x}));};
  const patch=x=>change({platforms:{...v.platforms,[key]:{...p,...x}}});
  const affect=x=>specific?patch(x):change(x);
@@ -123,21 +96,34 @@ function Quick({id,close}){
  const btn=(label,fn,disabled=false,variant='secondary')=>h(Button,{onClick:fn,variant,disabled:busy||disabled},label);
  const save=async()=>{wait(true);try{
     await req(id,'PUT',{overrides:v,revision:base});
-    wp.data.dispatch('core/notices').createSuccessNotice('Social settings saved.',{type:'snackbar'});close();
+    wp.data.dispatch('core/notices').createSuccessNotice('Social settings saved.',{type:'snackbar'});onSaved&&onSaved();close();
  }catch(e){error(e);}finally{wait(false);}};
  const text=specific?p.text:v.text;
  const custom=!!(p.text||p.template_id), customImage=!!p.media_id;
  const current= specific?p.media_id:v.media_id;
- const sharedPreview=items.find(i=>!v.platforms?.[i.platform]?.text&&!v.platforms?.[i.platform]?.template_id);
+ const sharedPreview=channels.find(i=>!v.platforms?.[i.platform]?.text&&!v.platforms?.[i.platform]?.template_id);
  const inherited=(specific?item:sharedPreview)?.text||''; const hint='Use automatic captions';
  const immediate=(p.text||(!p.template_id&&v.text))?.trim?.();
  const previewText=immediate&&item?.url&&checking?(immediate.includes(item.url)?immediate:immediate+'\n\n'+item.url):item?.text||'';
+ const charLen=Array.from(previewText).length;
+ const charLimit=Number(item?.character_limit||0);
+ const overLimit=charLimit>0&&charLen>charLimit;
  const src=(picture?.id&&picture.id===(p.media_id||v.media_id)?picture.url:'')||item?.preview_media_url||item?.media_url;
  const focus=id=>{select(id);suggest(null);};
  const toggleAccount=a=>{
    const remove=chosen.includes(a.id);
    if(!remove)focus(a.id);
    change({account_ids:remove?chosen.filter(x=>x!==a.id):[...chosen,a.id]});
+ };
+ const availableIds = accounts.map(a => a.id);
+ const presets = (c.presets || [])
+   .filter(pr => !pr.brand_id || pr.brand_id === route?.brand_id)
+   .map(pr => ({ ...pr, validIds: (pr.account_ids || []).filter(x => availableIds.includes(x)) }))
+   .filter(pr => pr.validIds.length > 0);
+ const presetActive = pr => chosen.length === pr.validIds.length && pr.validIds.every(x => chosen.includes(x));
+ const applyPreset = pr => {
+   if (pr.validIds.length && !pr.validIds.includes(sel)) focus(pr.validIds[0]);
+   change({ account_ids: pr.validIds });
  };
  const act=async action=>{
  if(['cancel','redistribute','approve'].includes(action)&&!window.confirm({cancel:'Cancel all pending social distribution for this article?',redistribute:'Start a new distribution? Previously published accounts may receive another post.',approve:'Approve this saved version for social distribution?'}[action]))return;
@@ -158,14 +144,14 @@ function Quick({id,close}){
  row(...Object.entries({refine:'Refine',shorten:'Shorten',alternatives:'Alternative',tone:'Tone',hashtags:'Hashtags'}).map(([task,label])=>h('span',{key:task},btn(label,()=>ask(task),!!job||!previewText||checking)))),
  job&&h(Spinner),ai?.key===key&&h('div',{},h('b',{},'Original'),h('p',{},ai.original),h('b',{},'Suggestion'),h('p',{},ai.text),btn('Use for '+name(key),()=>{patch({text:ai.text});scope(true);suggest(null);},ai.original!==previewText),btn('Discard',()=>suggest(null)))),
  section('Delivery status and actions',
- ...d.deliveries.map(i=>h('p',{key:i.account_id},h('b',{},name(i.platform),' · ',i.state),h('br'),'Updated ',when(i.updated_at),i.remote_gmt&&h('span',{},h('br'),'Remote · ',when(i.remote_gmt)),i.error&&h('span',{},i.error))),
+ ...d.deliveries.map(i=>h('p',{key:i.account_id},h('b',{},(i.platforms_list?.length?i.platforms_list.map(name).join(', '):name(i.platform))+' · '+i.state),i.remote_id&&h('span',{},h('br'),'ID · ',i.remote_id),h('br'),'Updated ',when(i.updated_at),i.remote_gmt&&h('span',{},h('br'),'Remote · ',when(i.remote_gmt)),i.error&&h('span',{},h('br'),i.error))),
  row(btn('Refresh',()=>req(id).then(apply).catch(error),dirty),
  ...Object.entries({sync:'Sync now',retry:'Retry',approve:'Approve',cancel:'Cancel pending',redistribute:'Redistribute'}).filter(([a])=>a==='approve'?d.permissions.approve:a==='cancel'?d.permissions.cancel:can&&(a!=='redistribute'||d.post.status==='publish')).map(([a,label])=>h('span',{key:a},btn(label,()=>act(a),dirty||saving))))));
- const issue=d.plan.error||items.find(i=>i.validation)?.validation||d.deliveries.find(i=>i.error)?.error;
+ const issue=d.plan.error||channels.find(i=>i.validation)?.validation||ocoyaPosts.find(i=>i.validation)?.validation||d.deliveries.find(i=>i.error)?.error;
  const quickDelays={'':'Follow rules',0:'At publication',1:'+1 min',5:'+5 min',10:'+10 min',15:'+15 min',30:'+30 min',60:'+1 hour'};
  if(v.delay!=null&&!quickDelays[v.delay])quickDelays[v.delay]='+'+v.delay+' min';
  const image=src&&h('img',{className:'cgms-photo',src,alt:'Selected social image',referrerPolicy:'no-referrer'});
- const shared=items.find(i=>!v.platforms?.[i.platform]?.media_id);
+ const shared=channels.find(i=>!v.platforms?.[i.platform]?.media_id);
  const thumb=specific?src:(v.media_id&&picture?.id===v.media_id?picture.url:shared?.preview_media_url);
  const networkStyle=key==='instagram';
  return modal(note,h(RecallControls,{id,onUpdate:r=>{if(!dirty)apply(r);else notice(['warning','Recall state changed. Reopen the article before saving overrides.']);}}),h('div',{className:'cgms-layout'},
@@ -176,6 +162,17 @@ function Quick({id,close}){
   enabled&&h(F,{},
  h('div',{className:'cgms-group'},
  h('div',{className:'cgms-label'},h('strong',{},'Share to'),btn('Use defaults',()=>change({account_ids:undefined}),!can||v.account_ids==null,'link')),
+ presets.length > 0 && h('div', { className: 'cgms-presets' },
+   h('span', { className: 'cgms-presets-label' }, 'Presets:'),
+   ...presets.map(pr => h('button', {
+     type: 'button',
+     key: pr.id || pr.name,
+     className: 'cgms-preset-btn',
+     disabled: !can || busy,
+     'aria-pressed': presetActive(pr),
+     onClick: () => applyPreset(pr),
+   }, pr.name))
+ ),
  h('div',{className:'cgms-chips'},...accounts.map(a=>h('button',{type:'button',key:a.id,className:'cgms-chip',disabled:!can||busy,'aria-pressed':chosen.includes(a.id),title:accountName(a),onClick:()=>toggleAccount(a)},icon(a.platform),name(a.platform),accounts.filter(b=>b.platform===a.platform).length>1?' · '+accountName(a):'',chosen.includes(a.id)?' ✓':''))),
  !accounts.length&&sub('Connect accounts and map this domain in Social Accounts.')),
  key&&h(F,{},
@@ -195,20 +192,20 @@ function Quick({id,close}){
  advanced)),
  h('aside',{className:'cgms-preview-pane'},
  h('div',{className:'cgms-label'},h('strong',{},'Post preview'),checking?h(Spinner):sub('Illustrative')),
- !enabled?sub('Save to stop pending distribution.'):!account?sub('Select a social account to preview its post.'):
+ !enabled?sub('Social sharing is off for this article. Nothing will be sent to Ocoya unless you enable it above and save.'):!account?sub('Select a social account to preview its post.'):
  h(F,{},active.length>1&&h(SelectControl,{label:'Preview account',hideLabelFromVision:true,value:account.id,onChange:focus,options:active.map(a=>({value:a.id,label:name(a.platform)+' · '+accountName(a)}))}),
  item?h(F,{},h('article',{className:'cgms-card '+key},
  h('div',{className:'cgms-profile'},icon(key),h('strong',{},accountName(account))),
  networkStyle&&image,h('div',{className:'cgms-copy'},caption),!networkStyle&&image,
  !networkStyle&&['facebook','linkedin'].includes(key)&&h('div',{className:'cgms-link'},h('small',{},d.plan.route?.domain),h('strong',{},d.post.title))),
- sub(Array.from(previewText).length+' characters · '+name(key)),
+ h('div',{className:'cgms-sub'+(overLimit?' cgms-over-limit':'')},charLen+(charLimit>0?' / '+charLimit:'')+' characters · '+name(key)),
  networkStyle&&sub('Instagram caption links may not be clickable.'),
  item.media_deferred&&sub('Image held locally until release.'),
  h('p',{},h('strong',{},modes[item.mode]),h('br'),when(item.release_gmt),' ',c.timezone)):
  sub(checking?'Preparing preview…':'No post planned for this account. Check your rules.')),
  unsaved&&sub('Preview uses the last saved article. Save article edits to refresh it.'),
  warn(issue))),
- h('div',{className:'cgms-footer'},sub(enabled?items.length+' planned · '+(brand?.name||'No brand'):'Distribution off'),
+ h('div',{className:'cgms-footer'},sub(enabled?(ocoyaPosts.length===1?'1 Ocoya post':ocoyaPosts.length+' Ocoya posts')+' · '+chosen.length+(chosen.length===1?' platform':' platforms')+' · '+(brand?.name||'No brand'):'Social sharing off · nothing will be sent'),
  row(btn('Close',dismiss),btn('Save changes',save,!dirty||!edit||saving||checking||failed||(enabled&&!chosen.length),'primary'))));
 }
 wp.plugins.registerPlugin('cgm-social-publisher',{render:Launcher});

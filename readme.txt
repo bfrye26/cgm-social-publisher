@@ -1,7 +1,7 @@
 === CGM Social Publisher ===
 Requires at least: 6.9
 Requires PHP: 8.1
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPL-3.0-or-later
 
 == Emergency social recall ==
@@ -34,6 +34,14 @@ When CGM Nexus is active, the publisher reads the subjects an article is classif
 AI suggestions are manual. External services require CGM_SP_AI_KEY, model, pricing and a monthly budget. For a trusted local model define CGM_SP_AI_ENDPOINT as the full OpenAI-compatible chat completions URL in wp-config.php. Use a separate local credential where required. Keep unpublished AI input disabled unless approved. Review every suggestion, including links and scores.
 
 == Changelog ==
+
+= 1.1.0 =
+* Bundled distribution: channels sharing the same caption, media and schedule are combined into one Ocoya post; explicit per-platform overrides create separate posts. Recall verifies removal per channel within a bundle.
+* Strict per-article opt-in: nothing is sent to Ocoya unless sharing is explicitly enabled for the article (editor checkbox, post-list bulk actions, or the enroll action).
+* Channel presets: reusable platform groups managed under Social Accounts, applied with one click in the editor.
+* Social status column and Enable/Disable sharing bulk actions on the WordPress post lists.
+* Editor sidebar panel with live status, toolbar status dot, and per-platform character limit display.
+* Deliveries schema adds platforms and channel_ids columns (automatic upgrade); legacy per-channel rows remain readable.
 
 = 1.0.0 =
 * First stable release. The Ocoya adapter contract is verified against the raw OpenAPI specification (OpenAPI 3.1.0, API v1.4.0): endpoints, payloads, status enum, deletion outcomes and rate limits.

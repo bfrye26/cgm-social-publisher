@@ -15,6 +15,7 @@ defined('ABSPATH') || exit;
 final class Hooks {
     private static array $pending = [];
     private static array $deleting = [];
+    private static ?array $watchedMetaKeys = null;
 
     public static function boot(): void {
         add_action('transition_post_status', [self::class, 'transition'], 10, 3);
@@ -24,7 +25,7 @@ final class Hooks {
 
         add_action('set_object_terms', [self::class, 'termsChanged'], 10, 6);
         add_action('deleted_term_relationships', [self::class, 'relationshipRemoved']);
-        add_action('cgm_game_linker_relationships_updated', [self::class, 'relationshipRemoved']);
+        add_action('cgm_game_linker_relationships_updated', [self::class, 'legacyRelationshipsUpdated']);
         add_action('cgm_nexus_associations_changed', [self::class, 'subjectsChanged'], 10, 2);
         foreach (['added_post_meta', 'updated_post_meta', 'deleted_post_meta'] as $hook) {
             add_action($hook, [self::class, 'metadataChanged'], 10, 3);
@@ -36,6 +37,17 @@ final class Hooks {
             add_action('update_option_' . $option, [Store::class, 'invalidate'], 10, 0);
             add_action('delete_option_' . $option, [Store::class, 'invalidate'], 10, 0);
         }
+        foreach (['add_option_cgm_sp_config', 'update_option_cgm_sp_config', 'delete_option_cgm_sp_config'] as $hook) {
+            add_action($hook, [self::class, 'clearWatchedMetaKeys'], 5, 0);
+        }
+    }
+
+    public static function clearWatchedMetaKeys(): void {
+        self::$watchedMetaKeys = null;
+    }
+
+    private static function isOptedIn(int $id, ?array $record = null): bool {
+        return (($record ?? Store::post($id))['overrides']['enabled'] ?? false) === true;
     }
 
     public static function registerRestHooks(): void {
@@ -53,10 +65,17 @@ final class Hooks {
             return;
         }
         $id = (int) $post->ID;
+        $record = Store::post($id);
         if ($reason === 'unpublish' || $reason === 'unschedule') {
+            if (!$record) {
+                return;
+            }
             Store::touch($id, $reason);
             if (class_exists(Recall::class)) Recall::automatic($id, $old . ' to ' . $new);
             self::$pending[$id] = ['status' => $new, 'reason' => ''];
+            return;
+        }
+        if (!self::isOptedIn($id, $record)) {
             return;
         }
         // REST changes media, terms and custom fields after the core status transition.
@@ -81,7 +100,7 @@ final class Hooks {
 
     public static function restSaved(\WP_Post $post): void {
         $id = (int) $post->ID;
-        if (!isset(self::$pending[$id]) && self::supported($post)) {
+        if (!isset(self::$pending[$id]) && self::supported($post) && Store::post($id)) {
             // Core will also emit wp_after_insert_post. Keep a fallback for custom controllers.
             self::$pending[$id] = ['status' => $post->post_status, 'reason' => 'edit'];
         }
@@ -93,6 +112,10 @@ final class Hooks {
         if (!self::supported($post)) {
             return;
         }
+        $record = Store::post($id);
+        if (!$record) {
+            return;
+        }
         $status = $post->post_status;
         if ($before && $before->post_password === '' && $post->post_password !== '' &&
             in_array($before->post_status, ['publish', 'future'], true) && class_exists(Recall::class)) {
@@ -101,7 +124,7 @@ final class Hooks {
             return;
         }
         if ($pending && $pending['status'] === $status && $pending['reason'] !== 'edit') {
-            if ($pending['reason'] !== '') {
+            if ($pending['reason'] !== '' && self::isOptedIn($id, $record)) {
                 $reason = $pending['reason'] === 'publish' && self::contentChanged($post, $before)
                     ? 'publish_edit' : $pending['reason'];
                 Store::touch($id, $reason);
@@ -112,10 +135,19 @@ final class Hooks {
         if ($old !== $status) {
             $reason = self::transitionReason($status, $old);
             if ($reason !== '') {
-                if ($reason === 'publish' && self::contentChanged($post, $before)) {
-                    $reason = 'publish_edit';
+                if ($reason === 'unpublish' || $reason === 'unschedule') {
+                    Store::touch($id, $reason);
+                    if (class_exists(Recall::class)) {
+                        Recall::automatic($id, $old . ' to ' . $status);
+                    }
+                    return;
                 }
-                Store::touch($id, $reason);
+                if (self::isOptedIn($id, $record)) {
+                    if ($reason === 'publish' && self::contentChanged($post, $before)) {
+                        $reason = 'publish_edit';
+                    }
+                    Store::touch($id, $reason);
+                }
                 return;
             }
         }
@@ -133,7 +165,7 @@ final class Hooks {
             }
             if ($pending['reason'] === 'edit') {
                 self::edit($post, true);
-            } else {
+            } elseif (self::isOptedIn($id)) {
                 Store::touch($id, $pending['reason']);
             }
         }
@@ -151,6 +183,14 @@ final class Hooks {
         self::relatedContentChanged($id);
     }
 
+    /** Relationship Suite's hook. CGM Nexus also fires it, after cgm_nexus_associations_changed, so skip it there. */
+    public static function legacyRelationshipsUpdated(int $id): void {
+        if (defined('CGM_NEXUS_VERSION')) {
+            return;
+        }
+        self::relatedContentChanged($id);
+    }
+
     /** CGM Nexus reclassified an article: drop cached subjects and re-plan its captions. */
     public static function subjectsChanged(int $id, array $event = []): void {
         Nexus::flush($id);
@@ -161,14 +201,17 @@ final class Hooks {
         if (isset(self::$deleting[$id])) {
             return;
         }
-        $keys = array_merge(['_thumbnail_id'], Engine::metadataKeys());
-        $fields = (array) (Settings::get()['fields'] ?? []);
-        array_walk_recursive($fields, static function ($value) use (&$keys): void {
-            if (is_string($value) && $value !== '') {
-                $keys[] = preg_replace('/^(meta|acf|cgmrs):/', '', $value);
-            }
-        });
-        if (in_array($key, $keys, true)) {
+        if (self::$watchedMetaKeys === null) {
+            $keys = array_merge(['_thumbnail_id'], Engine::metadataKeys());
+            $fields = (array) (Settings::get()['fields'] ?? []);
+            array_walk_recursive($fields, static function ($value) use (&$keys): void {
+                if (is_string($value) && $value !== '') {
+                    $keys[] = preg_replace('/^(meta|acf|cgmrs):/', '', $value);
+                }
+            });
+            self::$watchedMetaKeys = array_values(array_unique($keys));
+        }
+        if (in_array($key, self::$watchedMetaKeys, true)) {
             self::relatedContentChanged($id);
         }
     }
@@ -202,18 +245,7 @@ final class Hooks {
         }
         $id = (int) $post->ID;
         $tracked = Store::post($id);
-        if ($tracked) {
-            Store::touch($id, 'edit');
-            return;
-        }
-        if (!$track) {
-            return;
-        }
-        $settings = Settings::get();
-        if ($post->post_status === 'future' && !empty($settings['enabled'])) {
-            Store::touch($id, 'schedule');
-        } elseif ($post->post_status === 'publish' || (!empty($settings['enabled']) && !empty($settings['drafts']) &&
-            in_array($post->post_status, ['draft', 'pending'], true))) {
+        if ($tracked && (self::isOptedIn($id, $tracked) || !empty(Store::deliveries($id)))) {
             Store::touch($id, 'edit');
         }
     }
@@ -233,6 +265,9 @@ final class Hooks {
         }
         self::$deleting[$id] = true;
         unset(self::$pending[$id]);
+        if (!Store::post($id)) {
+            return;
+        }
         Store::touch($id, 'delete');
         if (class_exists(Recall::class) && $post->post_status === 'publish') {
             Recall::automatic($id, 'permanent deletion');

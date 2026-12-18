@@ -92,6 +92,11 @@
         return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
     }
 
+    function formatPlatforms(row) {
+        if (!row) return '';
+        return list(row.platforms_list || row.platforms).map(phrase).join(', ') || phrase(row.platform);
+    }
+
     function items(data) {
         return list(Array.isArray(data) ? data : data && data.items);
     }
@@ -357,61 +362,7 @@
                 h('div', { className: 'cgms-content' }, h(screens[active], { navigate, theme, key: active }))));
     }
 
-function RecallControls({id, onUpdate}) {
-    const {createElement:e,useState:state,useEffect:effect,Fragment:Group}=wp.element;
-    const [data,set]=state(null),[busy,wait]=state(false),[error,fail]=state('');
-    const path='/cgm-sp/v1/posts/'+id;
-    const initial=()=>wp.apiFetch({path});
-    effect(()=>{
-        let live=true,timer;
-        async function poll(){
-            try {
-                const next=await initial();
-                if(!live)return;
-                set(next);
-                if(['queued','running','retry'].includes(next.recall?.state)) timer=setTimeout(poll,4000);
-            }catch(err){if(live)fail(err.message);}
-        }
-        poll();
-        return ()=>{live=false;clearTimeout(timer);};
-    },[id,busy]);
-    if(!data)return error?e('p',{role:'alert'},error):null;
-    const info=data.recall;
-    if(!info||!data.permissions.recall)return null;
-    async function run(action,question){
-        if(!window.confirm(question))return;
-        wait(true);fail('');
-        try {
-            const updated=await wp.apiFetch({path:path+'/actions',method:'POST',data:{action,confirm:true,revision:Number(data.state?.revision||0)}});
-            set(updated);
-            if(onUpdate)onUpdate(updated);
-        }catch(err){fail(err.message);}
-        finally{wait(false);}
-    }
-    const button=(label,action,question)=>e(wp.components.Button,{disabled:busy,isDestructive:action==='recall',variant:'secondary',onClick:()=>run(action,question)},label);
-    if(!info.can_recall&&info.state==='none')return null;
-    return e('section',{style:{padding:'12px',border:'1px solid #b85454',borderRadius:'8px',marginBlock:'12px'}},
-        e('strong',{},'Emergency social recall'),
-        e('p',{'aria-live':'polite'},({
-            none:'Applies to social posts managed by this plugin.',
-            queued:'Queued. Social distribution is frozen.',
-            running:'Verifying each network. Distribution is frozen.',
-            retry:'Waiting for another check. Verify urgent posts directly.',
-            confirm:'Review the published posts below. Distribution is frozen.',
-            manual:'Immediate manual cleanup required. Check each network.',
-            complete:'Recall processing finished. Check each result, including skipped posts.',
-            replacement:'Replacement drafts require explicit approval.',
-            dismissed:'Recall declined. Existing posts may still be live.'
-        })[info.state]),
-        info.state!=='none'&&e('ul',{},...info.rows.map((r,i)=>e('li',{key:i},r.platform+' · '+r.account_id+' · '+r.state+' · '+r.message))),
-        error&&e('p',{role:'alert'},error),
-        e('div',{style:{display:'flex',flexWrap:'wrap',gap:8}},
-            info.can_recall&&button('Recall social posts','recall','Remove ALL managed posts for this article, including older occurrences outside the automatic window? This cannot be undone. Pending schedules will also be cancelled.'),
-            info.state==='confirm'&&button('Keep live posts','dismiss_recall','Leave published social posts online?'),
-            info.state==='manual'&&button('Confirm manual cleanup','resolve_recall','Have you verified every affected account and manually removed all outstanding posts and schedules? This records your confirmation.'),
-            info.can_prepare&&data.permissions.schedule&&button('Prepare replacement','prepare_replacement','Prepare a new distribution for editorial approval?'),
-            info.state==='replacement'&&!Number(data.state.approved)&&data.permissions.approve&&button('Approve replacement','approve','Approve this saved version for publication when verified?')));
-}
+const RecallControls = window.CGMSPShared?.RecallControls || (() => null);
 function RecallDesk(){
     const [article,select]=useState('');
     const [current,open]=useState(0);
@@ -458,7 +409,7 @@ function RecallPolicy(){
                     h(Panel, { title: t('Recent deliveries'), tools: h(Button, { onClick: () => navigate('queue') }, t('Open queue')) },
                         list(data.recent).length ? h('ul', { className: 'cgms-activity' }, list(data.recent).slice(0, 5).map((row, index) =>
                             h('li', { key: index }, h('span', null, row.post_title || t('WordPress post') + ' #' + row.post_id,
-                                h('small', null, phrase(row.platform))), h(Badge, { status: row.state }))))
+                                h('small', null, formatPlatforms(row))), h(Badge, { status: row.state }))))
                             : h(Empty, { title: t('No deliveries yet'), icon: 'list-view' })),
                     h(Panel, { title: t('Upcoming releases'), tools: h(Button, { onClick: () => navigate('upcoming') }, t('Review releases')) },
                         list(data.upcoming).length ? h('ul', { className: 'cgms-activity' }, list(data.upcoming).slice(0, 5).map((row) =>
@@ -595,7 +546,9 @@ function RecallPolicy(){
                                         onChange: (value) => setSelected((old) => value ? [...old, id] : old.filter((stored) => stored !== id)) }),
                                     h('div', { className: 'cgms-stack-small' }, editable ? h('button', { type: 'button', className: 'cgms-text-button', onClick: () => setDetail(id) }, title) : title,
                                         row.error && h('small', { className: 'cgms-error-text' }, row.error)),
-                                    h('div', { className: 'cgms-stack-small' }, h('strong', null, account ? account.name : row.account_id), h('small', null, phrase(row.platform))),
+                                    h('div', { className: 'cgms-stack-small' },
+                                        h('strong', null, list(row.channel_ids).length > 1 ? list(row.channel_ids).length + ' ' + t('channels (1 Ocoya post)') : (account ? account.name : row.account_id)),
+                                        h('small', null, formatPlatforms(row))),
                                     h(RemoteState, { row }), displayDate(row.release_gmt), Number(row.attempts || 0),
                                     actions.length > 0 && h(ActionMenu, { actions, disabled: busy, label: t('Actions for') + ' ' + title,
                                         onAction: (action) => choose(action, [id]) }),
@@ -662,7 +615,7 @@ function RecallPolicy(){
             Promise.all(['/deliveries', '/upcoming'].map((path) => calendarFetch(path, start, end, controller.signal))).then(([deliveries, upcoming]) => {
                 if (!active) return;
                 const rows = deliveries.map((row) => ({ id: Number(row.post_id), date: row.release_gmt, title: row.post_title || t('Post') + ' #' + row.post_id,
-                    editable: !!row.edit_url, state: row.state, kind: 'social', destination: phrase(row.platform) || row.account_id, key: row.post_id + ':' + row.account_id }));
+                    editable: !!row.edit_url, state: row.state, kind: 'social', destination: formatPlatforms(row) || row.account_id, key: row.post_id + ':' + row.account_id }));
                 rows.push(...upcoming.map((row) => ({ id: row.id, date: row.date_gmt, title: row.title, editable: !!row.edit_url,
                     state: 'wordpress', kind: 'wordpress', destination: 'WordPress', key: 'wp:' + row.id })));
                 const data = rows.filter((row) => utcDate(row.date)).map((row) => ({ ...row, local: localInput(utcDate(row.date)) }))
@@ -756,14 +709,15 @@ function RecallPolicy(){
             !list(plan.items).length && !plan.error && h(Empty, { title: t('No social destinations match this post'), icon: 'share-alt2' }),
             list(plan.items).map((row, index) => h('article', { className: 'cgms-preview-card', key: row.account_id || index },
                 h('div', { className: 'cgms-preview-head' },
-                    h('div', null, h('strong', null, phrase(row.platform) || t('Social account')), h('small', null, row.account_id)),
+                    h('div', null, h('strong', null, formatPlatforms(row) || t('Ocoya post')),
+                        h('small', null, list(row.account_ids).length > 1 ? list(row.account_ids).length + ' ' + t('channels · 1 Ocoya post') : row.account_id)),
                     row.mode && h(Badge, { status: row.mode })),
                 row.text && h('p', { className: 'cgms-caption' }, row.text),
                 row.media_url && /^https?:\/\//i.test(row.media_url) && h('a', { href: row.media_url, target: '_blank', rel: 'noopener noreferrer' }, t('View selected media')),
                 h('dl', { className: 'cgms-facts' },
                     h('dt', null, t('Social release')), h('dd', null, displayDate(row.release_gmt)),
                     row.embargo_gmt && h(Fragment, null, h('dt', null, t('Embargo')), h('dd', null, displayDate(row.embargo_gmt))),
-                    h('dt', null, t('Characters')), h('dd', null, Array.from(row.text || '').length)),
+                    h('dt', null, t('Characters')), h('dd', null, Array.from(row.text || '').length + (row.character_limit ? ' / ' + row.character_limit : ''))),
                 row.validation && h(Notice, { type: 'warning' }, row.validation))),
             list(plan.matches).length > 0 && h('div', null, h('h3', null, t('Matched rules')),
                 h('ul', { className: 'cgms-list' }, list(plan.matches).map((match, index) =>
@@ -841,9 +795,10 @@ function RecallPolicy(){
                     message && h(Notice, { type: message.type }, message.text),
                     h('div', { className: 'cgms-grid cgms-grid-two' },
                         h('section', { className: 'cgms-section' }, h('h3', null, t('Post overrides')),
-                            h(Select, { label: t('Publishing'), disabled: !permissions.edit, value: overrides.enabled == null ? '' : String(overrides.enabled),
-                                options: [['', 'Inherit publishing rules'], ['true', 'Enable'], ['false', 'Disable']],
-                                onChange: (value) => update('enabled', value === '' ? null : value === 'true') }),
+                            h(Check, { label: t('Share this article to socials'),
+                                help: t('Nothing is sent to Ocoya unless this is explicitly enabled.'),
+                                checked: overrides.enabled === true, disabled: !permissions.edit,
+                                onChange: (value) => update('enabled', value) }),
                             h(Select, { label: t('Mode'), value: overrides.mode, disabled: !permissions.edit,
                                 options: [['', 'Inherit mode'], ...modeOptions], onChange: (value) => update('mode', value) }),
                             h(NumberField, { label: t('Delay in minutes'), value: overrides.delay, disabled: !permissions.edit, onChange: (value) => update('delay', value) }),
@@ -884,7 +839,10 @@ function RecallPolicy(){
                     deliveries.length > 0 && h('section', { className: 'cgms-section' }, h('h3', null, t('Current deliveries')),
                         deliveries.map((row) => h('article', { className: 'cgms-preview-card', key: row.account_id },
                             h('div', { className: 'cgms-preview-head' },
-                                h('strong', null, (phrase(row.platform) || t('Social account')) + ' · ' + row.account_id), h(RemoteState, { row })),
+                                h('div', null,
+                                    h('strong', null, formatPlatforms(row) || t('Social account')),
+                                    h('small', null, list(row.channel_ids).length > 1 ? list(row.channel_ids).length + ' ' + t('channels') : row.account_id)),
+                                h(RemoteState, { row })),
                             row.error && h(Notice, { type: row.state === 'failed' ? 'error' : 'warning' }, row.error),
                             row.state === 'conflict' && h(Fragment, null,
                                 h('div', { className: 'cgms-grid cgms-grid-two' },
@@ -1028,6 +986,7 @@ function RecallPolicy(){
         const roster = useRequest('/accounts?include_health=1');
         const diagnostics = useRequest(caps.diagnostics ? '/diagnostics' : null);
         const [routeFields, setRouteFields] = useState(null);
+        const [presetFields, setPresetFields] = useState(null);
         const [discovering, setDiscovering] = useState(false);
         const [message, setMessage] = useState(null);
         const timer = useRef(null);
@@ -1038,9 +997,12 @@ function RecallPolicy(){
         useEffect(() => { if (!keyStatus.pending) return; let tries=0; const poll=window.setInterval(()=>{ refresh(); if (++tries>=30) window.clearInterval(poll); },3000); return ()=>window.clearInterval(poll); },[keyStatus.pending]);
         useEffect(() => () => window.clearTimeout(timer.current), []);
         useEffect(() => {
-            if (model.value) setRouteFields(list(model.value.routes).map((route) => ({
-                ...route, domains_text: list(route.domains).join(', '),
-            })));
+            if (model.value) {
+                setRouteFields(list(model.value.routes).map((route) => ({
+                    ...route, domains_text: list(route.domains).join(', '),
+                })));
+                setPresetFields(list(model.value.presets));
+            }
         }, [model.value]);
         function refresh() {
             roster.reload();
@@ -1064,9 +1026,15 @@ function RecallPolicy(){
         function editRoute(position, update) {
             setRouteFields((old) => replaceAt(old, position, update));
         }
+        function editPreset(position, update) {
+            setPresetFields((old) => replaceAt(old, position, update));
+        }
         const routes = list(routeFields);
         const normalized = routes.map(({ domains_text, ...route }) => ({ ...route, domains: words(domains_text) }));
         const incomplete = normalized.some((route) => !route.brand_id || !route.domains.length || !list(route.accounts).length);
+        const presets = list(presetFields);
+        const presetsIncomplete = presets.some((pr) => !String(pr.name || '').trim() || !list(pr.account_ids).length);
+        const allDiscoveredChannels = flattenAccounts(roster.data);
         return h(Fragment, null,
             h(Panel, { title: t('Ocoya connection'), description: t('Discover the brands and social channels available to this WordPress site.'),
                 tools: h('div', { className: 'cgms-actions' },
@@ -1093,39 +1061,84 @@ function RecallPolicy(){
                         h('ul', { className: 'cgms-activity' }, list(brand.channels).map((account) =>
                             h('li', { key: account.id }, h('span', null, account.name || account.id), h(Badge, { status: account.platform })))))))
                     : h(Empty, { title: t('No social accounts discovered'), description: t('Connect Ocoya and run discovery to load your brands and channels.'), icon: 'share' }))),
-            h(SettingsContent, { model }, () => h(Panel, { title: t('Domain routes'),
-                description: t('Match article hostnames to an Ocoya brand and its channels. Use * as a fallback route.'),
-                tools: h(Button, { icon: 'plus-alt2', disabled: !brands.length, onClick: () => setRouteFields((old) => [
-                    ...list(old), { brand_id: '', domains: [], domains_text: '', accounts: [], enabled: true, timezone: '', hashtags: '', template: '' },
-                ]) }, t('Add route')) },
-                routes.length ? h('div', { className: 'cgms-stack' }, routes.map((route, index) => {
-                    const brand = brands.find((candidate) => String(candidate.id) === String(route.brand_id));
-                    const channels = list(brand && brand.channels);
-                    const brandOptions = [['', 'Choose a brand'], ...brands.map((entry) => [String(entry.id), entry.name || String(entry.id)])];
-                    if (route.brand_id && !brand) brandOptions.push([route.brand_id, route.brand_id]);
-                    return h('article', { key: index, className: 'cgms-section' },
-                        h('div', { className: 'cgms-section-head' }, h('h3', null, route.domains_text || t('New domain route')),
-                            h(Button, { icon: 'trash', onClick: () => setRouteFields((old) => removeAt(old, index)) }, t('Remove route'))),
-                        h(Check, { label: t('Enable route'), checked: route.enabled !== false, onChange: (value) => editRoute(index, { enabled: value }) }),
-                        h('div', { className: 'cgms-grid cgms-grid-two' },
-                            h(Select, { label: t('Ocoya brand'), options: brandOptions, value: route.brand_id,
-                                onChange: (value) => editRoute(index, { brand_id: value, accounts: [] }) }),
-                            h(Text, { label: t('Hostnames'), value: route.domains_text, onChange: (value) => editRoute(index, { domains_text: value }),
-                                placeholder: 'example.com, news.example.com' }),
-                            h(Text, { label: t('Brand time zone'), value: route.timezone, onChange: (value) => editRoute(index, { timezone: value }),
-                                placeholder: 'America/New_York' }),
-                            h(Text, { label: t('Brand hashtags'), value: Array.isArray(route.hashtags) ? route.hashtags.join(' ') : route.hashtags,
-                                onChange: (value) => editRoute(index, { hashtags: value }), placeholder: '#YourBrand' })),
-                        h(Text, { label: t('Brand caption template'), multiline: true, value: route.template, onChange: (value) => editRoute(index, { template: value }) }),
-                        h('fieldset', { className: 'cgms-fieldset' }, h('legend', null, t('Destination channels')),
-                            channels.length ? channels.map((channel) => h(Check, { key: channel.id,
-                                label: (channel.name || channel.id) + ' · ' + phrase(channel.platform), checked: list(route.accounts).some((account) => String(account.id) === String(channel.id)),
-                                onChange: (value) => editRoute(index, { accounts: value ? [...list(route.accounts), { id: String(channel.id), platform: channel.platform }]
-                                    : list(route.accounts).filter((account) => String(account.id) !== String(channel.id)) }) }))
-                                : h('p', null, t('Choose a discovered brand to select its channels.'))));
-                })) : h(Empty, { title: t('No domain routes configured'), icon: 'admin-site-alt3' }),
-                h('div', { className: 'cgms-actions cgms-actions-end' },
-                    h(SaveButton, { model, fields: { routes: normalized }, disabled: incomplete })))));
+            h(SettingsContent, { model }, () => h(Fragment, null,
+                h(Panel, { title: t('Domain routes'),
+                    description: t('Match article hostnames to an Ocoya brand and its channels. Use * as a fallback route.'),
+                    tools: h(Button, { icon: 'plus-alt2', disabled: !brands.length, onClick: () => setRouteFields((old) => [
+                        ...list(old), { brand_id: '', domains: [], domains_text: '', accounts: [], enabled: true, timezone: '', hashtags: '', template: '' },
+                    ]) }, t('Add route')) },
+                    routes.length ? h('div', { className: 'cgms-stack' }, routes.map((route, index) => {
+                        const brand = brands.find((candidate) => String(candidate.id) === String(route.brand_id));
+                        const channels = list(brand && brand.channels);
+                        const brandOptions = [['', 'Choose a brand'], ...brands.map((entry) => [String(entry.id), entry.name || String(entry.id)])];
+                        if (route.brand_id && !brand) brandOptions.push([route.brand_id, route.brand_id]);
+                        return h('article', { key: index, className: 'cgms-section' },
+                            h('div', { className: 'cgms-section-head' }, h('h3', null, route.domains_text || t('New domain route')),
+                                h(Button, { icon: 'trash', onClick: () => setRouteFields((old) => removeAt(old, index)) }, t('Remove route'))),
+                            h(Check, { label: t('Enable route'), checked: route.enabled !== false, onChange: (value) => editRoute(index, { enabled: value }) }),
+                            h('div', { className: 'cgms-grid cgms-grid-two' },
+                                h(Select, { label: t('Ocoya brand'), options: brandOptions, value: route.brand_id,
+                                    onChange: (value) => editRoute(index, { brand_id: value, accounts: [] }) }),
+                                h(Text, { label: t('Hostnames'), value: route.domains_text, onChange: (value) => editRoute(index, { domains_text: value }),
+                                    placeholder: 'example.com, news.example.com' }),
+                                h(Text, { label: t('Brand time zone'), value: route.timezone, onChange: (value) => editRoute(index, { timezone: value }),
+                                    placeholder: 'America/New_York' }),
+                                h(Text, { label: t('Brand hashtags'), value: Array.isArray(route.hashtags) ? route.hashtags.join(' ') : route.hashtags,
+                                    onChange: (value) => editRoute(index, { hashtags: value }), placeholder: '#YourBrand' })),
+                            h(Text, { label: t('Brand caption template'), multiline: true, value: route.template, onChange: (value) => editRoute(index, { template: value }) }),
+                            h('fieldset', { className: 'cgms-fieldset' }, h('legend', null, t('Destination channels')),
+                                channels.length ? channels.map((channel) => h(Check, { key: channel.id,
+                                    label: (channel.name || channel.id) + ' · ' + phrase(channel.platform), checked: list(route.accounts).some((account) => String(account.id) === String(channel.id)),
+                                    onChange: (value) => editRoute(index, { accounts: value ? [...list(route.accounts), { id: String(channel.id), platform: channel.platform }]
+                                        : list(route.accounts).filter((account) => String(account.id) !== String(channel.id)) }) }))
+                                    : h('p', null, t('Choose a discovered brand to select its channels.'))));
+                    })) : h(Empty, { title: t('No domain routes configured'), icon: 'admin-site-alt3' }),
+                    h('div', { className: 'cgms-actions cgms-actions-end' },
+                        h(SaveButton, { model, fields: { routes: normalized }, disabled: incomplete }))),
+                h(Panel, { title: t('Channel presets'),
+                    description: t('Save reusable platform groups for one-click selection in the post editor.'),
+                    tools: h(Button, { icon: 'plus-alt2', disabled: !brands.length, onClick: () => setPresetFields((old) => [
+                        ...list(old), { id: rowId('preset'), name: '', brand_id: brands.length === 1 ? String(brands[0].id) : '', account_ids: [] },
+                    ]) }, t('Add preset')) },
+                    presets.length ? h('div', { className: 'cgms-stack' }, presets.map((preset, index) => {
+                        const brand = preset.brand_id ? brands.find((candidate) => String(candidate.id) === String(preset.brand_id)) : null;
+                        const channels = preset.brand_id
+                            ? list(brand && brand.channels).map((ch) => ({ ...ch, id: String(ch.id), brand_name: brand?.name || String(brand?.id || '') }))
+                            : allDiscoveredChannels;
+                        const brandOptions = [['', 'All brands'], ...brands.map((entry) => [String(entry.id), entry.name || String(entry.id)])];
+                        if (preset.brand_id && !brand) brandOptions.push([String(preset.brand_id), String(preset.brand_id)]);
+                        return h('article', { key: preset.id || index, className: 'cgms-section' },
+                            h('div', { className: 'cgms-section-head' }, h('h3', null, preset.name || t('New preset')),
+                                h(Button, { icon: 'trash', onClick: () => setPresetFields((old) => removeAt(old, index)) }, t('Remove preset'))),
+                            h('div', { className: 'cgms-grid cgms-grid-two' },
+                                h(Text, { label: t('Preset name'), value: preset.name, placeholder: t('e.g. Gaming News'),
+                                    onChange: (value) => editPreset(index, { name: value }) }),
+                                h(Select, { label: t('Ocoya brand'), options: brandOptions, value: preset.brand_id || '',
+                                    onChange: (value) => {
+                                        if (!value) {
+                                            editPreset(index, { brand_id: '' });
+                                            return;
+                                        }
+                                        const chosenBrand = brands.find((candidate) => String(candidate.id) === String(value));
+                                        const validIds = new Set(list(chosenBrand && chosenBrand.channels).map((ch) => String(ch.id)));
+                                        editPreset(index, {
+                                            brand_id: value,
+                                            account_ids: list(preset.account_ids).map(String).filter((id) => validIds.has(id)),
+                                        });
+                                    } })),
+                            h('fieldset', { className: 'cgms-fieldset' }, h('legend', null, t('Included channels')),
+                                channels.length ? channels.map((channel) => h(Check, { key: channel.id,
+                                    label: (channel.name || channel.id) + ' · ' + phrase(channel.platform) + (!preset.brand_id && channel.brand_name ? ' · ' + channel.brand_name : ''),
+                                    checked: list(preset.account_ids).map(String).includes(channel.id),
+                                    onChange: (checked) => editPreset(index, {
+                                        account_ids: checked
+                                            ? Array.from(new Set([...list(preset.account_ids).map(String), channel.id]))
+                                            : list(preset.account_ids).map(String).filter((id) => id !== channel.id),
+                                    }) }))
+                                    : h('p', null, preset.brand_id ? t('No channels found for this brand.') : t('Discover accounts above to select channels.'))));
+                    })) : h(Empty, { title: t('No channel presets configured'), icon: 'share' }),
+                    h('div', { className: 'cgms-actions cgms-actions-end' },
+                        h(SaveButton, { model, fields: { presets }, disabled: presetsIncomplete }))))));
     }
 
     const ruleFields = [
@@ -1151,7 +1164,7 @@ function RecallPolicy(){
             setError('');
             setPreview(null);
             try {
-                const result = await request('/posts/' + postId + '/preview', 'POST', { settings });
+                const result = await request('/posts/' + postId + '/preview', 'POST', { settings, overrides: { enabled: true } });
                 setPreview(result);
             } catch (failure) {
                 setError(errorMessage(failure));

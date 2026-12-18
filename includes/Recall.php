@@ -44,8 +44,14 @@ final class Recall {
             }
             if ($state !== 'none' && ($r !== '' || $d['remote_id'] !== '')) {
                 $rows[] = [
-                    'platform' => $d['platform'], 'account_id' => $d['account_id'], 'state' => $r ?: $d['state'],
-                    'message' => $d['recall_message'] ?? '', 'attempts' => (int) $d['recall_attempts'], 'occurrence' => (int) $d['occurrence'],
+                    'platform' => $d['platform'],
+                    'platforms' => $d['platforms_list'] ?? ($d['platform'] ? [$d['platform']] : []),
+                    'account_id' => $d['account_id'],
+                    'channel_ids' => $d['channel_ids'] ?? [$d['account_id']],
+                    'state' => $r ?: $d['state'],
+                    'message' => $d['recall_message'] ?? '',
+                    'attempts' => (int) $d['recall_attempts'],
+                    'occurrence' => (int) $d['occurrence'],
                 ];
             }
         }
@@ -208,7 +214,11 @@ final class Recall {
         if (!Store::current($id, $p['revision'], $token)) {
             return 1;
         }
-        if (($remote['channel_ids'] ?? []) !== [$row['account_id']] || $remote['id'] !== $row['remote_id']) {
+        $expected_channels = array_values(array_unique(array_map('strval', $row['channel_ids'] ?: [$row['account_id']])));
+        sort($expected_channels);
+        $remote_channels = array_values(array_unique(array_map('strval', $remote['channel_ids'] ?? [])));
+        sort($remote_channels);
+        if ($remote_channels !== $expected_channels || $remote['id'] !== $row['remote_id']) {
             self::save($row, 'manual', 'Remote destinations do not match the saved account. Review in Ocoya.');
             return 0;
         }
@@ -234,7 +244,10 @@ final class Recall {
                 return 0;
             }
         }
-        if (empty($api->get_capabilities()['delete_post']) || in_array(strtolower($row['platform']), ['tiktok', 'snapchat', 'whop', 'twitch'], true)) {
+        $row_platforms = $row['platforms_list'] ?: ($row['platform'] ? [$row['platform']] : []);
+        $unsupported = ['tiktok', 'snapchat', 'whop', 'twitch'];
+        $all_unsupported = $row_platforms !== [] && array_diff(array_map('strtolower', $row_platforms), $unsupported) === [];
+        if (empty($api->get_capabilities()['delete_post']) || $all_unsupported) {
             self::save($row, 'manual', 'Remove this post in the network app. Automatic removal is unsupported.');
             return 0;
         }
@@ -252,16 +265,31 @@ final class Recall {
             return 0;
         }
         $results = $result['results'] ?? [];
-        $entry = $results[0] ?? [];
-        $status = count($results) === 1 && ($entry['account_id'] ?? '') === $row['account_id'] ? ($entry['status'] ?? '') : '';
-        if (in_array($status, ['deleted', 'already-gone'], true)) {
-            self::save($row, $status, $status === 'deleted' ? 'Network confirmed removal.' : 'Network reports the post was already gone.');
+        $by_account = [];
+        foreach ($results as $entry) {
+            if (($entry['account_id'] ?? '') !== '') {
+                $by_account[(string) $entry['account_id']] = $entry;
+            }
+        }
+        $all_gone = $expected_channels !== [];
+        $all_already_gone = $expected_channels !== [];
+        $incomplete = [];
+        foreach ($expected_channels as $ch) {
+            $entry = $by_account[$ch] ?? [];
+            $status = $entry['status'] ?? '';
+            if (!in_array($status, ['deleted', 'already-gone'], true)) {
+                $all_gone = false;
+                $label = ($entry['platform'] ?? '') !== '' ? $entry['platform'] . ' (' . $ch . ')' : $ch;
+                $incomplete[] = $label . ': ' . ($status !== '' ? $status : 'unconfirmed');
+            } elseif ($status !== 'already-gone') {
+                $all_already_gone = false;
+            }
+        }
+        if ($all_gone) {
+            $final = $all_already_gone ? 'already-gone' : 'deleted';
+            self::save($row, $final, $final === 'already-gone' ? 'Network reports the post was already gone.' : 'Network confirmed removal.');
         } else {
-            self::save($row, 'manual', match ($status) {
-                'unsupported' => 'Remove this post in the social network app.',
-                'failed' => 'Network refused removal. Delete the post manually now.',
-                default => 'No matching network confirmation. Verify the original post manually.',
-            });
+            self::save($row, 'manual', 'Manual removal needed (' . implode('; ', $incomplete) . ').');
         }
         return 0;
     }

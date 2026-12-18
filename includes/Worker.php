@@ -112,7 +112,7 @@ final class Worker {
         if (!$article || $article->post_password !== '' || empty($this->settings['enabled']) ||
             !in_array($article->post_type, $this->settings['post_types'], true) ||
             !empty($record['paused']) || !empty($record['cancelled']) ||
-            ($record['overrides']['enabled'] ?? true) === false ||
+            ($record['overrides']['enabled'] ?? false) !== true ||
             in_array($record['reason'] ?? '', ['delete', 'unpublish', 'unschedule', 'cancel'], true)) {
             return false;
         }
@@ -140,6 +140,8 @@ final class Worker {
             $row = $this->write($row, [
                 'brand_id' => $item['brand_id'],
                 'platform' => $item['platform'],
+                'platforms' => implode(',', $item['platforms'] ?? [$item['platform']]),
+                'channel_ids' => $item['account_ids'] ?? [$item['account_id']],
                 'desired_hash' => $desired_hash,
                 'caption' => $item['text'],
                 'media_url' => $item['media_url'],
@@ -206,8 +208,13 @@ final class Worker {
         $scheduled = self::timestamp($remote['scheduled_at'] ?? null);
         $is_scheduled = $remote['state'] === 'scheduled' || $scheduled > 0;
         $previous_schedule = self::timestamp($row['remote_gmt'] ?? null);
-        $channels = $remote['channel_ids'] ?? [];
-        $channel_changed = $channels && [$item['account_id']] !== array_values(array_unique($channels));
+        $remote_channels = array_values(array_unique(array_map('strval', $remote['channel_ids'] ?? [])));
+        sort($remote_channels);
+        $desired_channels = array_values(array_unique(array_map('strval', $item['account_ids'] ?? [$item['account_id']])));
+        sort($desired_channels);
+        $channels_differ = $remote_channels && $desired_channels !== $remote_channels;
+        $needs_update = ($row['applied_hash'] ?? $row['hash'] ?? '') !== $row['desired_hash'];
+        $channel_changed = $channels_differ && !$needs_update;
         if ($is_scheduled && (!$target || $target !== $scheduled) && in_array($remote['state'], ['draft', 'scheduled'], true)) {
             return $this->unschedule($row, $scheduled ?: $previous_schedule);
         }
@@ -258,7 +265,7 @@ final class Worker {
             }
             return $this->hold($row, 'conflict', 'The Ocoya caption changed. Choose which caption to use before continuing.');
         }
-        if (!$keep_remote && (($row['applied_hash'] ?? $row['hash'] ?? '') !== $row['desired_hash'] || $remote_caption !== $item['text'])) {
+        if (!$keep_remote && ($needs_update || $remote_caption !== $item['text'] || $channels_differ)) {
             if ($is_scheduled) {
                 return $this->unschedule($row, $scheduled);
             }
@@ -406,12 +413,13 @@ final class Worker {
     }
 
     private function verify_url(string $url): bool {
-        $response = wp_safe_remote_get($url, [
+        $args = apply_filters('cgm_sp_verify_url_args', [
             'timeout' => 8,
             'redirection' => 0,
             'limit_response_size' => 1024 * 1024,
             'headers' => ['Cache-Control' => 'no-cache'],
-        ]);
+        ], $url, $this->post_id);
+        $response = wp_safe_remote_get($url, is_array($args) ? $args : []);
         if (is_wp_error($response) || (int) wp_remote_retrieve_response_code($response) !== 200) {
             return false;
         }
@@ -585,7 +593,7 @@ final class Worker {
             'retry_gmt' => null,
             'results' => $remote['results'],
         ]);
-        Store::log($this->post_id, 'info', 'Ocoya confirmed delivery for channel ' . $row['account_id'] . '.');
+        Store::log($this->post_id, 'info', 'Ocoya confirmed delivery for ' . $this->target_label($row) . '.');
         return 0;
     }
 
@@ -599,8 +607,12 @@ final class Worker {
 
     private function warn(array $row, string $message, string $level = 'warning'): void {
         if ($message !== '' && $message !== ($row['error'] ?? '')) {
-            Store::log($this->post_id, $level, 'Channel ' . $row['account_id'] . '. ' . $message);
+            Store::log($this->post_id, $level, $this->target_label($row) . ': ' . $message);
         }
+    }
+
+    private function target_label(array $row): string {
+        return ($row['platforms'] ?? '') ?: ($row['platform'] ?? '') ?: (string) ($row['account_id'] ?? '');
     }
 
     private function write(array $row, array $fields): array {
@@ -618,7 +630,9 @@ final class Worker {
     }
 
     private function content_hash(array $item): string {
-        return hash('sha256', serialize([$item['brand_id'], $item['account_id'], $item['platform'], $item['text'], $item['media_url']]));
+        $channels = array_values(array_unique(array_map('strval', $item['account_ids'] ?? [$item['account_id']])));
+        sort($channels);
+        return hash('sha256', serialize([$item['brand_id'], $channels, $item['text'], $item['media_url']]));
     }
 
     private static function timestamp(?string $date): int {

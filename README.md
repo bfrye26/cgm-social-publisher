@@ -2,7 +2,7 @@
 
 CGM Social Publisher is a WordPress plugin for preparing and verifying editorial social distribution through the [Ocoya](https://www.ocoya.com/) API.
 
-> **Release status:** `1.0.0` is the first stable release. The Ocoya adapter contract is verified against the raw OpenAPI specification (API v1.4.0) and live credentials and account discovery are verified. Operational certification — platform delivery, production cron, cache behaviour, and recall against real network copies — is completed as the first production act with a disposable article; review the certification checklist and operational warnings in [readme.txt](readme.txt) before relying on it for editorial distribution.
+> **Release status:** `1.1.0` adds bundled multi-channel Ocoya posts, strict per-article opt-in, channel presets, and post-list social status/bulk actions on top of the first stable release. The Ocoya adapter contract is verified against the raw OpenAPI specification (API v1.4.0) and live credentials and account discovery are verified. Operational certification — platform delivery, production cron, cache behaviour, and recall against real network copies — is completed with a disposable article; review the certification checklist and operational warnings in [readme.txt](readme.txt) before relying on it for editorial distribution.
 
 ## Requirements
 

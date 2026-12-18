@@ -40,7 +40,7 @@ final class Rest {
     private const SETTINGS_FIELDS = [
         'templates' => ['template', 'templates', 'platforms', 'fallback_image', 'type_images', 'description_priority', 'image_priority', 'subjects'],
         'rules' => ['rules'],
-        'accounts' => ['routes'],
+        'accounts' => ['routes', 'presets'],
     ];
 
     public static function boot(): void {
@@ -410,7 +410,8 @@ final class Rest {
             if ($post->post_status !== 'future') {
                 return self::error('backfill_status', 'Backfill applies to upcoming WordPress articles.', 409);
             }
-            $revision = !empty($state['eligible']) ? $expected : Store::touch($id, 'enroll', $expected);
+            $overrides['enabled'] = true;
+            $revision = self::writeOverrides($id, $overrides, $state, 'enroll');
         } elseif ($action === 'redistribute') {
             if ($post->post_status !== 'publish') {
                 return self::error('redistribute_status', 'Publish the WordPress article before redistributing it.', 409);
@@ -534,7 +535,7 @@ final class Rest {
                 $clean['text'] = $text;
             }
         }
-        if (isset($input['media_id'])) {
+        if (isset($input['media_id']) && $input['media_id'] !== '' && $input['media_id'] !== 0 && $input['media_id'] !== '0') {
             $image = filter_var($input['media_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             if (!$image || !wp_attachment_is_image($image) || !current_user_can('read_post', $image)) {
                 return self::error('media', 'Choose an image you can access from the media library.');
@@ -557,7 +558,10 @@ final class Rest {
                     if (!is_string($values['text']) || strlen($values['text']) > 20000) {
                         return self::error('caption', 'Enter a caption of up to 20,000 bytes.');
                     }
-                    $item['text'] = sanitize_textarea_field($values['text']);
+                    $sanitized = sanitize_textarea_field($values['text']);
+                    if ($sanitized !== '') {
+                        $item['text'] = $sanitized;
+                    }
                 }
                 if (isset($values['template_id']) && $values['template_id'] !== '') {
                     $template = $values['template_id'];
@@ -690,14 +694,15 @@ final class Rest {
         if (isset($filters['post_type'])) {
             $types = array_values(array_intersect($types, [$filters['post_type']]));
         }
-        if (!$types || (isset($filters['status']) && $filters['status'] !== 'future')) {
+        $status = $filters['status'] ?? 'future';
+        if (!$types || !in_array($status, ['future', 'publish'], true)) {
             return ['items' => [], 'total' => 0];
         }
         $where = [
             'p.post_type IN (' . implode(',', array_fill(0, count($types), '%s')) . ')',
-            "p.post_status = 'future'",
+            'p.post_status = %s',
         ];
-        $params = $types;
+        $params = array_merge($types, [$status]);
         if (isset($filters['post_scope'])) {
             [$predicate, $scopeParams] = Store::postScopeSql($filters['post_scope'], 'p');
             $where[] = $predicate;
@@ -720,7 +725,8 @@ final class Rest {
         if ($offset >= $total) {
             return ['items' => [], 'total' => $total];
         }
-        $ids = $wpdb->get_col($wpdb->prepare("SELECT p.ID FROM {$wpdb->posts} p WHERE {$where} ORDER BY p.post_date_gmt ASC, p.ID ASC LIMIT %d OFFSET %d", array_merge($params, [$limit, $offset])));
+        $order = $status === 'publish' ? 'p.post_date_gmt DESC, p.ID DESC' : 'p.post_date_gmt ASC, p.ID ASC';
+        $ids = $wpdb->get_col($wpdb->prepare("SELECT p.ID FROM {$wpdb->posts} p WHERE {$where} ORDER BY {$order} LIMIT %d OFFSET %d", array_merge($params, [$limit, $offset])));
         $items = [];
         foreach ($ids as $id) {
             $post = self::article((int) $id);

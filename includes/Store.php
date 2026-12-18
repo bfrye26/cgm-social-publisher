@@ -13,7 +13,7 @@ namespace CGM\SocialPublisher;
 defined('ABSPATH') || exit;
 
 final class Store {
-    public const SCHEMA_VERSION = '1.0.0.4';
+    public const SCHEMA_VERSION = '1.1.0';
     public const SCHEMA_OPTION = 'cgm_sp_db_version';
     public const GROUP = 'cgm-sp';
     private const LEASE_SECONDS = 300;
@@ -64,6 +64,8 @@ final class Store {
             occurrence bigint(20) unsigned NOT NULL DEFAULT 1,
             account_id varbinary(191) NOT NULL,
             platform varchar(32) NOT NULL DEFAULT '',
+            platforms varchar(255) NOT NULL DEFAULT '',
+            channel_ids text NULL,
             brand_id varbinary(191) NOT NULL DEFAULT '',
             remote_id varbinary(191) NOT NULL DEFAULT '',
             state varchar(32) NOT NULL DEFAULT '',
@@ -149,11 +151,15 @@ final class Store {
         }
         $publish = in_array($reason, ['publish', 'publish_edit'], true);
         $automatic = $publish || $reason === 'schedule';
-        $enroll = in_array($reason, ['enroll', 'schedule_manual'], true);
+        $explicitEnable = is_array($overrides) && ($overrides['enabled'] ?? null) === true;
+        $explicitDisable = is_array($overrides) && ($overrides['enabled'] ?? null) === false;
+        $optedIn = $explicitEnable || (!$explicitDisable && (($before['overrides']['enabled'] ?? false) === true));
+        $enroll = in_array($reason, ['enroll', 'schedule_manual'], true)
+            || ($explicitEnable && $post && in_array($post->post_status, ['publish', 'future'], true));
         $pause = in_array($reason, ['unpublish', 'unschedule', 'delete'], true);
         $wasPublished = $publish || $reason === 'unpublish' || ($post && $post->post_status === 'publish');
         $recordsPublication = $publish || in_array($reason, ['unpublish', 'historical'], true);
-        $initialEligible = $enroll || ($automatic && (!$wasPublished || $publish));
+        $initialEligible = $enroll || ($automatic && $optedIn && (!$wasPublished || $publish));
         $initialPaused = (int) $pause;
         $approved = (int) ($reason === 'approve');
         $preserveApproval = in_array($reason, ['sync', 'retry', 'publish'], true);
@@ -165,13 +171,22 @@ final class Store {
 
         $eligible = 'eligible';
         $paused = 'paused';
-        if ($automatic) {
+        if ($automatic && $optedIn) {
             $eligible = 'IF(has_published = 0, 1, eligible)';
             $paused = 'IF(has_published = 0, 0, paused)';
         }
         if ($enroll || $pause) {
             $eligible = $enroll ? '1' : '0';
             $paused = $pause ? '1' : '0';
+        }
+        if ($explicitEnable) {
+            $paused = '0';
+            if ($enroll) {
+                $eligible = '1';
+            }
+        }
+        if ($explicitDisable) {
+            $eligible = '0';
         }
         // MySQL evaluates these assignments in order, preserving the prior first-publication marker.
         $published = $publish ? 'IF(has_published = 0, VALUES(published_gmt), published_gmt)' : 'published_gmt';
@@ -308,14 +323,14 @@ final class Store {
         if ($postId < 1 || $accountId === '' || $occurrence < 1) {
             return;
         }
-        $strings = ['platform', 'brand_id', 'remote_id', 'state', 'hash', 'desired_hash', 'applied_hash',
+        $strings = ['platform', 'platforms', 'brand_id', 'remote_id', 'state', 'hash', 'desired_hash', 'applied_hash',
             'operation', 'operation_key', 'operation_target', 'error', 'caption', 'media_url', 'remote_caption', 'mode'];
         $dates = ['operation_gmt', 'release_gmt', 'retry_gmt', 'remote_gmt', 'published_gmt'];
         $columns = ['post_id', 'occurrence', 'account_id', 'updated_at'];
         $format = ['%d', '%d', '%s', 'UTC_TIMESTAMP()'];
         $values = [$postId, $occurrence, $accountId];
         $updates = ['updated_at = UTC_TIMESTAMP()'];
-        foreach (array_intersect_key($fields, array_flip(array_merge($strings, $dates, ['attempts', 'results']))) as $key => $value) {
+        foreach (array_intersect_key($fields, array_flip(array_merge($strings, $dates, ['attempts', 'results', 'channel_ids']))) as $key => $value) {
             $columns[] = $key;
             $updates[] = "$key = VALUES($key)";
             if ($value === null && in_array($key, $dates, true)) {
@@ -328,7 +343,11 @@ final class Store {
                 continue;
             }
             $format[] = '%s';
-            $values[] = $key === 'results' ? (wp_json_encode($value) ?: '[]') : (string) $value;
+            if ($key === 'channel_ids') {
+                $values[] = wp_json_encode(array_values(array_unique(array_filter(array_map('strval', (array) $value))))) ?: '[]';
+            } else {
+                $values[] = $key === 'results' ? (wp_json_encode($value) ?: '[]') : (string) $value;
+            }
         }
         $table = self::table('deliveries');
         $sql = "INSERT INTO $table (" . implode(', ', $columns) . ') VALUES (' . implode(', ', $format) .
@@ -625,14 +644,22 @@ final class Store {
         foreach ($fields as $field) {
             $value = $filters[$field] ?? '';
             if (is_string($value) && $value !== '') {
-                $clauses[] = "r.$field = %s";
-                $params[] = $value;
+                if ($type === 'deliveries' && $field === 'platform') {
+                    $clauses[] = '(r.platform = %s OR FIND_IN_SET(%s, r.platforms) > 0)';
+                    array_push($params, $value, $value);
+                } elseif ($type === 'deliveries' && $field === 'account_id') {
+                    $clauses[] = '(r.account_id = %s OR r.channel_ids LIKE %s)';
+                    array_push($params, $value, '%"' . $wpdb->esc_like($value) . '"%');
+                } else {
+                    $clauses[] = "r.$field = %s";
+                    $params[] = $value;
+                }
             }
         }
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
             $targets = $type === 'logs' ? ['r.message', 'r.level', 'p.post_title'] :
-                ['r.account_id', 'r.remote_id', 'r.brand_id', 'r.state', 'r.platform', 'r.caption', 'r.error', 'p.post_title'];
+                ['r.account_id', 'r.remote_id', 'r.brand_id', 'r.state', 'r.platform', 'r.platforms', 'r.channel_ids', 'r.caption', 'r.error', 'p.post_title'];
             $clauses[] = '(' . implode(' LIKE %s OR ', $targets) . ' LIKE %s)';
             array_push($params, ...array_fill(0, count($targets), '%' . $wpdb->esc_like($search) . '%'));
         }
@@ -667,11 +694,135 @@ final class Store {
         return is_array($value) ? $value : [];
     }
 
+    public static function summaries(array $postIds): array {
+        global $wpdb;
+        $ids = array_values(array_unique(array_filter(array_map('intval', $postIds), static fn(int $id): bool => $id > 0)));
+        if (!$ids) {
+            return [];
+        }
+        $posts = self::table('posts');
+        $deliveries = self::table('deliveries');
+        $in = implode(', ', array_fill(0, count($ids), '%d'));
+
+        $postRows = $wpdb->get_results($wpdb->prepare(
+            "SELECT post_id, occurrence, eligible, paused, cancelled, overrides_json FROM $posts WHERE post_id IN ($in)",
+            $ids
+        ), ARRAY_A) ?: [];
+
+        $deliveryRows = $wpdb->get_results($wpdb->prepare(
+            "SELECT d.post_id, d.state, d.platform, d.platforms, d.channel_ids
+             FROM $deliveries d
+             INNER JOIN $posts p ON p.post_id = d.post_id AND p.occurrence = d.occurrence
+             WHERE d.post_id IN ($in)",
+            $ids
+        ), ARRAY_A) ?: [];
+
+        $postMap = [];
+        foreach ($postRows as $row) {
+            $postMap[(int) $row['post_id']] = $row;
+        }
+
+        $grouped = [];
+        foreach ($deliveryRows as $row) {
+            $grouped[(int) $row['post_id']][] = $row;
+        }
+
+        $priority = [
+            'failed' => 1,
+            'conflict' => 2,
+            'ambiguous' => 3,
+            'unknown' => 4,
+            'awaiting_approval' => 5,
+            'pending' => 6,
+            'queued' => 7,
+            'scheduled' => 8,
+            'draft' => 9,
+            'published' => 10,
+            'recalled' => 11,
+            'cancelled' => 12,
+            'deleted' => 13,
+        ];
+
+        $result = [];
+        foreach ($ids as $id) {
+            $postRow = $postMap[$id] ?? null;
+            $overrides = $postRow ? self::decode($postRow['overrides_json'] ?? null) : [];
+            $cancelled = $postRow && !empty($postRow['cancelled']);
+            $optedIn = $postRow && !$cancelled && (($overrides['enabled'] ?? false) === true);
+
+            $rows = $grouped[$id] ?? [];
+            $platforms = [];
+            $channelSet = [];
+            $legacyCount = 0;
+            $bestState = '';
+            $bestRank = PHP_INT_MAX;
+
+            foreach ($rows as $d) {
+                $pRaw = (string) ($d['platforms'] ?? '');
+                if ($pRaw !== '') {
+                    foreach (array_filter(array_map('trim', explode(',', $pRaw))) as $p) {
+                        $platforms[$p] = $p;
+                    }
+                } elseif (($d['platform'] ?? '') !== '') {
+                    $p = (string) $d['platform'];
+                    $platforms[$p] = $p;
+                }
+
+                $channels = self::decode($d['channel_ids'] ?? null);
+                $channels = $channels ? array_values(array_unique(array_filter(array_map('strval', $channels)))) : [];
+                if ($channels) {
+                    foreach ($channels as $ch) {
+                        $channelSet[$ch] = true;
+                    }
+                } else {
+                    $legacyCount++;
+                }
+
+                $dState = (string) ($d['state'] ?? '');
+                $normalized = $dState !== '' ? $dState : 'queued';
+                $rank = $priority[$normalized] ?? 50;
+                if ($rank < $bestRank) {
+                    $bestRank = $rank;
+                    $bestState = $normalized;
+                }
+            }
+
+            if ($bestState === '') {
+                if ($cancelled) {
+                    $bestState = 'cancelled';
+                } elseif (!$optedIn) {
+                    $bestState = 'off';
+                } elseif (!empty($postRow['paused'])) {
+                    $bestState = 'paused';
+                } else {
+                    $bestState = 'queued';
+                }
+            }
+
+            $result[$id] = [
+                'opted_in' => $optedIn,
+                'state' => $bestState,
+                'platforms' => array_values($platforms),
+                'count' => count($channelSet) + $legacyCount,
+            ];
+        }
+
+        return $result;
+    }
+
     private static function decodeDelivery(array $row): array {
         foreach (['id', 'post_id', 'occurrence', 'attempts'] as $field) {
             $row[$field] = (int) $row[$field];
         }
         $row['results'] = self::decode($row['results']);
+        $channels = self::decode($row['channel_ids'] ?? null);
+        $row['channel_ids'] = $channels
+            ? array_values(array_unique(array_filter(array_map('strval', $channels))))
+            : (($row['account_id'] ?? '') !== '' && !str_starts_with((string) $row['account_id'], 'bundle:') ? [(string) $row['account_id']] : []);
+        $platformsRaw = (string) ($row['platforms'] ?? '');
+        $row['platforms_list'] = $platformsRaw !== ''
+            ? array_values(array_filter(array_map('trim', explode(',', $platformsRaw))))
+            : (($row['platform'] ?? '') !== '' ? [(string) $row['platform']] : []);
         return $row;
     }
 }
