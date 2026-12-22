@@ -86,6 +86,43 @@ final class Nexus {
         return $result;
     }
 
+    /**
+     * Facts about the title an article is mostly about: a game, film, series, product, comic, book or tabletop game.
+     * Needs CGM Nexus 7.4. Only what readers can see already: a draft record gives nothing.
+     *
+     * @return array<string, mixed> Template variable => value.
+     */
+    public static function title(int $postId): array {
+        if (!defined('CGM_NEXUS_CONNECT') || CGM_NEXUS_CONNECT < 2 || !function_exists('cgm_nexus_article')) {
+            return [];
+        }
+        $about = cgm_nexus_article($postId);
+        $score = is_array($about['score'] ?? null) ? $about['score']['display'] : '';
+        $title = $about['main'] ?? null;
+        if (!is_array($title) || empty($title['published'])) {
+            return $score === '' ? [] : ['review_score' => $score];
+        }
+        $date = (string) ($title['released']['date'] ?? '');
+        $formats = ['day' => (string) get_option('date_format'), 'month' => 'F Y'];
+        $format = $formats[$title['released']['precision'] ?? ''] ?? '';
+        if ($format !== '') {
+            $date = (string) wp_date($format, (int) strtotime(strlen($date) === 7 ? $date . '-15 12:00:00 UTC' : $date . ' 12:00:00 UTC'), new \DateTimeZone('UTC'));
+        }
+        return array_filter([
+            'title_name' => $title['name'],
+            'title_type' => $title['kind'] !== '' ? $title['kind'] : $title['type_label'],
+            'title_url' => $title['url'],
+            'game_name' => $title['subject'] === 'game' ? $title['name'] : '',
+            'developer' => $title['makers'],
+            'publisher' => $title['publishers'],
+            'creators' => $title['directors'] ?: ($title['authors'] ?: $title['designers']),
+            'series' => $title['series'],
+            'platforms' => $title['platforms'],
+            'release_date' => $date,
+            'review_score' => $score,
+        ], static fn ($value): bool => $value !== '' && $value !== []);
+    }
+
     /** Drop cached payloads for one post, or every post when no ID is given. */
     public static function flush(int $postId = 0): void {
         if ($postId < 1) {

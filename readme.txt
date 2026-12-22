@@ -1,7 +1,7 @@
 === CGM Social Publisher ===
 Requires at least: 6.9
 Requires PHP: 8.1
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPL-3.0-or-later
 
 == Emergency social recall ==
@@ -34,6 +34,11 @@ When CGM Nexus is active, the publisher reads the subjects an article is classif
 AI suggestions are manual. External services require CGM_SP_AI_KEY, model, pricing and a monthly budget. For a trusted local model define CGM_SP_AI_ENDPOINT as the full OpenAI-compatible chat completions URL in wp-config.php. Use a separate local credential where required. Keep unpublished AI input disabled unless approved. Review every suggestion, including links and scores.
 
 == Changelog ==
+
+= 1.2.0 =
+* New, with CGM Nexus 7.4: captions can use facts of the title an article is about, for games, films, series, hardware, comics, books and tabletop games. New variables: {title_name}, {title_type}, {title_url}, {creators}, {series} and {platforms}. {developer}, {publisher}, {release_date} and {review_score} are filled for every type.
+* Field sources can be written as nexus:field. The older cgmrs:field keeps working.
+* Uses the public CGM Nexus functions. Older Nexus versions keep working.
 
 = 1.1.0 =
 * Bundled distribution: channels sharing the same caption, media and schedule are combined into one Ocoya post; explicit per-platform overrides create separate posts. Recall verifies removal per channel within a bundle.

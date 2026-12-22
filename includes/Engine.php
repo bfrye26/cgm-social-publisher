@@ -26,6 +26,12 @@ final class Engine {
         'publisher' => ['_cgm_publisher', 'publisher'],
         'developer' => ['_cgm_developer', 'developer'],
         'release_date' => ['_cgm_release_date', 'release_date'],
+        'title_name' => ['_cgm_title_name'],
+        'title_type' => ['_cgm_title_type'],
+        'title_url' => ['_cgm_title_url'],
+        'creators' => ['_cgm_creators'],
+        'series' => ['_cgm_series'],
+        'platforms' => ['_cgm_platforms'],
         'sponsored' => ['_cgm_sponsored', '_keystone_seo_sponsored_mode', 'sponsored'],
         'syndicated' => ['_cgm_syndicated', 'syndicated'],
         'hashtags' => ['_cgm_hashtags', 'hashtags'],
@@ -450,8 +456,16 @@ final class Engine {
         if (str_starts_with($source, 'meta:')) {
             return get_post_meta($id, substr($source, 5), true);
         }
-        if (str_starts_with($source, 'cgmrs:') && function_exists('cgmrs_get_field')) {
-            return cgmrs_get_field(substr($source, 6), $id);
+        // "nexus:" reads a field of the linked title. "cgmrs:" is the older name: the article's own value comes first there.
+        if (preg_match('/^(nexus|cgmrs):(.+)$/', $source, $match)) {
+            $own = $match[1] === 'cgmrs' ? get_post_meta($id, $match[2], true) : '';
+            if (self::present($own)) {
+                return $own;
+            }
+            if (function_exists('cgm_nexus_get_field')) {
+                return cgm_nexus_get_field($match[2], $id);
+            }
+            return function_exists('cgmrs_get_field') ? cgmrs_get_field($match[2], $id) : '';
         }
         $value = get_post_meta($id, $source, true);
         if (!self::present($value) && $mapped && function_exists('get_field')) {
@@ -481,7 +495,10 @@ final class Engine {
                 $result['product_name'] = \CGM_Kit::resolve($review['item_name'] ?? '', $post);
             }
         }
-        if (function_exists('cgmrs_fields_api') && function_exists('cgmrs_field')) {
+        $title = Nexus::title((int) $post->ID);
+        if ($title) {
+            $result += $title;
+        } elseif (!defined('CGM_NEXUS_CONNECT') && function_exists('cgmrs_fields_api') && function_exists('cgmrs_field')) {
             $registry = cgmrs_fields_api();
             $game = is_callable([$registry, 'resolve_target']) ? $registry->resolve_target($post, 'game') : null;
             if ($game && is_post_publicly_viewable($game) && empty($game->post_password)) {

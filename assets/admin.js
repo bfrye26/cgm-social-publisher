@@ -1257,7 +1257,7 @@ function RecallPolicy(){
     ];
     const templateVariables = [
         'headline', 'description', 'excerpt', 'meta_description', 'article_url', 'canonical_url', 'author', 'category', 'tags', 'hashtags',
-        'review_score', 'product_name', 'game_name', 'publisher', 'developer', 'release_date', 'brand', 'domain', 'tldr_1', 'tldr_2',
+        'review_score', 'product_name', 'title_name', 'title_type', 'creators', 'series', 'platforms', 'game_name', 'publisher', 'developer', 'release_date', 'brand', 'domain', 'tldr_1', 'tldr_2',
         'tldr_3', 'publication_date', 'subject', 'subjects', 'subject_hashtags',
     ];
 
@@ -1452,7 +1452,7 @@ function RecallPolicy(){
             const editPlatform = (field, input) => set('platforms', { ...value.platforms, [platformName]: { ...platform, [field]: input } });
             const fieldKeys = Array.from(new Set([
                 'meta_description', 'social_description', 'canonical_url', 'sponsored', 'syndicated', 'content_score', 'review_score',
-                'product_name', 'game_name', 'publisher', 'developer', 'release_date', 'tldr_1', 'tldr_2', 'tldr_3', ...Object.keys(value.fields || {}),
+                'product_name', 'title_name', 'title_type', 'creators', 'series', 'platforms', 'game_name', 'publisher', 'developer', 'release_date', 'tldr_1', 'tldr_2', 'tldr_3', ...Object.keys(value.fields || {}),
             ]));
             const fields = {
                 enabled: value.enabled, mode: value.mode, ownership: value.ownership, drafts: value.drafts, post_types: value.post_types,

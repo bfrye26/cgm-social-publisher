@@ -206,7 +206,7 @@ final class Hooks {
             $fields = (array) (Settings::get()['fields'] ?? []);
             array_walk_recursive($fields, static function ($value) use (&$keys): void {
                 if (is_string($value) && $value !== '') {
-                    $keys[] = preg_replace('/^(meta|acf|cgmrs):/', '', $value);
+                    $keys[] = preg_replace('/^(meta|acf|cgmrs|nexus):/', '', $value);
                 }
             });
             self::$watchedMetaKeys = array_values(array_unique($keys));

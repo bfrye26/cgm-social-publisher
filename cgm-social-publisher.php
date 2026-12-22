@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CGM Social Publisher
  * Description: Prepare and verify editorial social distribution through Ocoya.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires at least: 6.9
  * Requires PHP: 8.1
  * Author: CGMagazine
@@ -16,7 +16,7 @@ namespace CGM\SocialPublisher;
 
 defined('ABSPATH') || exit;
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CAPS = ['view', 'edit', 'approve', 'schedule', 'cancel', 'templates', 'rules', 'accounts', 'credentials', 'diagnostics', 'recall'];
 
 if (is_file(__DIR__ . '/vendor/woocommerce/action-scheduler/action-scheduler.php')) {
